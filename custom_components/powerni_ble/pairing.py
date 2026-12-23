@@ -26,7 +26,8 @@ _LOGGER = logging.getLogger(__name__)
 
 EVENT_PAIRING = "esphome.powerni_pairing"
 ACTION_SUFFIX = "powerni_pair"
-CONNECT_TIMEOUT_SECONDS = 60.0
+# Longer than the add-on's own limit, so its verdict arrives first.
+CONNECT_TIMEOUT_SECONDS = 125.0
 PIN_TIMEOUT_SECONDS = 60.0
 RESTART_SETTLE_SECONDS = 10.0
 VERIFY_TIMEOUT_SECONDS = 150.0

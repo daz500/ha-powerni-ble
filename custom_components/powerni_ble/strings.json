@@ -61,14 +61,14 @@
       }
     },
     "progress": {
-      "connecting": "Connecting to the meter. This can take up to a minute.\n\nGet ready to type **{pin}#**.",
+      "connecting": "Connecting to the meter. This can take up to two minutes, and may need a few tries.\n\nGet ready to type **{pin}#**.",
       "enter_pin": "Type **{pin}#** on the keypad now.\n\nThe proxy then restarts and a test read is made, which can take two to three minutes."
     },
     "abort": {
       "not_loaded": "The integration is not running. Reload it and try again.",
       "no_proxies": "No other ESPHome proxy can currently hear the meter.",
       "pair_unsupported": "This proxy's firmware can't pair with the meter yet. In ESPHome, add the following to the end of its YAML, install it, then try again. If the file already has a packages section, add the powerni_pairing lines to that section.\n\n```yaml\npackages:\n  powerni_pairing:\n    url: https://github.com/rorygallagher2024/ha-powerni-ble\n    ref: main\n    files: [examples/esphome-pairing.yaml]\n```",
-      "pair_not_found": "The proxy could not connect to the meter. Close the phone app, or turn the keypad's Bluetooth off and on (see the troubleshooting guide), then try again.",
+      "pair_not_found": "The proxy could not connect to the meter. Close the phone app on every phone, wait a minute for the proxy to restart, then try again. If it keeps happening, choose a proxy closer to the keypad.",
       "pair_failed": "The PIN was not accepted in time. Wait a minute for the proxy to restart, then try again.",
       "pair_unverified": "The proxy paired with the meter, but the test read failed, so it has not been added as a fallback. Try again, or choose a proxy closer to the keypad.",
       "pair_success": "Paired. The test read worked, and this proxy is now a fallback."

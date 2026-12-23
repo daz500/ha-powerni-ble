@@ -53,12 +53,13 @@ script:
     then:
       - lambda: |-
           id(powerni_running) = true;
-          id(powerni_pairing_client)->set_enabled(true);
-      # Finding the meter (up to 45 s), then the keypad's 30 s PIN window.
+          // The client only connects to a device it hears while this is on.
+          id(powerni_pairing_client)->set_auto_connect(true);
+      # Finding the meter (up to 110 s, as a weak signal can need a few tries), then the keypad's 30 s PIN window.
       - wait_until:
           condition:
             lambda: 'return id(powerni_pairing_client)->connected();'
-          timeout: 45s
+          timeout: 110s
       - wait_until:
           condition:
             lambda: |-
@@ -94,7 +95,9 @@ script:
                 event: esphome.powerni_pairing
                 data:
                   stage: failed
-      - lambda: 'id(powerni_pairing_client)->set_enabled(false);'
+      - lambda: |-
+          id(powerni_pairing_client)->set_auto_connect(false);
+          id(powerni_pairing_client)->set_enabled(false);
       - delay: 3s
       - lambda: 'App.safe_reboot();'
 
