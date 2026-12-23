@@ -40,7 +40,7 @@ from .pairing import PairingError, PairingSession, pairing_action
 from .proxy import (
     canonical_source,
     esphome_entry_for_source,
-    scanner_for_source,
+    proxy_name,
 )
 
 _MANUAL_CHOICE = "__manual__"
@@ -233,10 +233,11 @@ class PowerNIOptionsFlow(OptionsFlow):
 
     def _paired_labels(self, coordinator: Any) -> str:
         """Name the proxies that have read this meter, so can act as fallbacks."""
-        names = []
-        for source in getattr(coordinator, "_paired_sources", []):
-            scanner = scanner_for_source(self.hass, source)
-            names.append(scanner.name if scanner is not None else source)
+        main = getattr(coordinator, "primary_source", None)
+        names = [
+            f"{proxy_name(self.hass, source)} ({'main' if source == main else 'fallback'})"
+            for source in getattr(coordinator, "_paired_sources", [])
+        ]
         return ", ".join(names) or "-"
 
     async def async_step_init(
@@ -271,7 +272,8 @@ class PowerNIOptionsFlow(OptionsFlow):
                 or esphome_entry_for_source(self.hass, source) is None
             ):
                 continue
-            label = f"{sd.scanner.name} ({sd.advertisement.rssi} dBm)"
+            name = proxy_name(self.hass, source, sd.scanner.name)
+            label = f"{name} ({sd.advertisement.rssi} dBm)"
             if pairing_action(self.hass, source) is None:
                 label += " - needs pairing add-on"
             choices[source] = label
@@ -328,7 +330,10 @@ class PowerNIOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Report the outcome."""
-        return self.async_abort(reason=self._pair_result)
+        return self.async_abort(
+            reason=self._pair_result,
+            description_placeholders={"proxy": proxy_name(self.hass, self._pair_source)},
+        )
 
     @callback
     def async_remove(self) -> None:
@@ -395,22 +400,26 @@ class PowerNIOptionsFlow(OptionsFlow):
                 if canonical_source(self.hass, sd.scanner.source) == canonical_source(
                     self.hass, preferred_source
                 ):
-                    preferred_label = sd.scanner.name
+                    preferred_label = proxy_name(
+                        self.hass, preferred_source, sd.scanner.name
+                    )
                     break
             auto_label = f"Automatic (currently: {preferred_label})"
 
         scanner_choices: dict[str, str] = {"": auto_label}
         for sd in scanners:
             source = canonical_source(self.hass, sd.scanner.source)
-            label = sd.scanner.name
-            if source.upper() in label.upper():
+            label = proxy_name(self.hass, source, sd.scanner.name)
+            if label != sd.scanner.name or source in label.upper():
                 scanner_choices[source] = f"{label} ({sd.advertisement.rssi} dBm)"
             else:
                 scanner_choices[source] = (
                     f"{label} ({source}, {sd.advertisement.rssi} dBm)"
                 )
         if current_proxy and current_proxy not in scanner_choices:
-            scanner_choices[current_proxy] = f"{current_proxy} (configured)"
+            scanner_choices[current_proxy] = (
+                f"{proxy_name(self.hass, current_proxy)} (not heard now)"
+            )
 
         return self.async_show_form(
             step_id="settings",

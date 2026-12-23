@@ -11,6 +11,7 @@ from bleak.exc import BleakError
 from habluetooth import usage
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -497,3 +498,37 @@ async def test_proxy_is_recognised_under_its_wifi_address(
 
     coord._record_working_source(wifi)
     assert coord._paired_sources == [PRIMARY]
+
+
+async def test_proxies_are_shown_by_the_name_the_user_gave_them(
+    hass: HomeAssistant, radio: Radio
+) -> None:
+    """The main and fallback proxies are visible, under their Home Assistant names."""
+    registry = dr.async_get(hass)
+    for source, name, custom in (
+        (PRIMARY, "everything-presence-lite-aa27e0", "Front Room Sensor"),
+        (BACKUP, "Kitchen Sensor", None),
+    ):
+        entry = MockConfigEntry(domain="bluetooth", unique_id=source)
+        entry.add_to_hass(hass)
+        device = registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            connections={(dr.CONNECTION_BLUETOOTH, source)},
+            name=f"{name} ({source})",
+        )
+        registry.async_update_device(device.id, name_by_user=custom)
+    coord = _coordinator(hass)
+    assert coord.fallback_proxies == "None"
+    assert coord.active_proxy is None
+
+    coord.async_add_paired_source(BACKUP)
+    radio.hears_meter(PRIMARY)
+    coord._record_working_source(PRIMARY)
+    assert coord.active_proxy == "Front Room Sensor"
+    assert coord.fallback_proxies == "Kitchen Sensor"
+    assert coord.proxy_details() == [
+        {"name": "Front Room Sensor", "role": "main", "hears_meter": True, "signal_dbm": -72},
+        {"name": "Kitchen Sensor", "role": "fallback", "hears_meter": False, "signal_dbm": None},
+    ]
+    # Unknown to Home Assistant's device list: fall back to the address.
+    assert proxy_mod.proxy_name(hass, UNPAIRED) == UNPAIRED

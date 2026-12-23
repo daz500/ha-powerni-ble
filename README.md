@@ -197,6 +197,8 @@ Or install directly from the UI:
 | --- | --- | --- |
 | **Last successful read** | When Home Assistant last successfully read the keypad | — |
 | **Poll status** | Current connection state (`Idle`, `Connecting`, `Reading`, `Retrying`, `Waiting for meter`, `Error`) | — |
+| **Active proxy** | The Bluetooth proxy or adapter used for the latest read | — |
+| **Fallback proxies** | Paired proxies that take over if your usual one can't reach the meter. Its attributes show whether each one hears the meter, and how strongly | — |
 | **Signal strength** | Bluetooth signal strength from your adapter or proxy | `dBm` |
 | **Updating** | Turns `on` while a Bluetooth read is in progress | — |
 

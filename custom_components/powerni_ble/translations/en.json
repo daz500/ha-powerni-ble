@@ -71,7 +71,7 @@
       "pair_not_found": "The proxy could not connect to the meter. Close the phone app on every phone, wait a minute for the proxy to restart, then try again. If it keeps happening, choose a proxy closer to the keypad.",
       "pair_failed": "The PIN was not accepted in time. Wait a minute for the proxy to restart, then try again.",
       "pair_unverified": "The proxy paired with the meter, but the test read failed, so it has not been added as a fallback. Try again, or choose a proxy closer to the keypad.",
-      "pair_success": "Paired. The test read worked, and this proxy is now a fallback."
+      "pair_success": "Paired. The test read worked, and **{proxy}** is now a fallback. You can see it under **Fallback proxies** on the meter's device page."
     }
   },
   "entity": {
@@ -128,6 +128,12 @@
       },
       "signal_strength": {
         "name": "Signal strength"
+      },
+      "active_proxy": {
+        "name": "Active proxy"
+      },
+      "fallback_proxies": {
+        "name": "Fallback proxies"
       }
     },
     "button": {

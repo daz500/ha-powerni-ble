@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Any
 
@@ -15,6 +16,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .const import ADVERTISEMENT_SILENT_SECONDS
@@ -23,6 +25,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _CONF_SOURCE_CONFIG_ENTRY_ID = "source_config_entry_id"
 _CONF_BLUETOOTH_MAC = "bluetooth_mac_address"
+_MAC_SUFFIX = re.compile(r"\s*\((?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\)$")
 
 
 def canonical_source(hass: HomeAssistant, source: str) -> str:
@@ -51,6 +54,24 @@ def scanner_for_source(hass: HomeAssistant, source: str) -> BaseHaScanner | None
                 hass, (entry.unique_id or "").upper()
             )
     return None
+
+
+def proxy_name(hass: HomeAssistant, source: str, scanner_name: str = "") -> str:
+    """Return the name the user knows a proxy by, else its scanner name or address."""
+    target = canonical_source(hass, source)
+    for entry in hass.config_entries.async_entries("bluetooth"):
+        if canonical_source(hass, entry.unique_id or "") != target:
+            continue
+        for device in dr.async_entries_for_config_entry(
+            dr.async_get(hass), entry.entry_id
+        ):
+            name = device.name_by_user or _MAC_SUFFIX.sub("", device.name or "")
+            if name.strip():
+                return name.strip()
+    scanner = scanner_for_source(hass, target)
+    if scanner is not None:
+        scanner_name = scanner.name or scanner_name
+    return scanner_name.strip() or target
 
 
 def visible_scanners(
