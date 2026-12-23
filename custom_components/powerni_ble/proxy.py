@@ -11,6 +11,7 @@ from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 from habluetooth import BluetoothScannerDevice
 from homeassistant.components import bluetooth
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
@@ -104,22 +105,28 @@ def seconds_since_scanner_heard_anything(
     return None if scanner is None else scanner.time_since_last_detection()
 
 
-def find_restart_button(hass: HomeAssistant, source: str) -> str | None:
-    """Return the enabled restart button of the device behind a proxy."""
+def esphome_entry_for_source(hass: HomeAssistant, source: str) -> ConfigEntry | None:
+    """Return the config entry of the device that provides a proxy."""
     target = source.upper()
     for entry in hass.config_entries.async_entries("bluetooth"):
-        if (entry.unique_id or "").upper() != target:
-            continue
-        owner_id = entry.data.get(_CONF_SOURCE_CONFIG_ENTRY_ID)
-        if not owner_id:
-            return None
-        for entity in er.async_entries_for_config_entry(er.async_get(hass), owner_id):
-            if (
-                entity.domain == "button"
-                and entity.disabled_by is None
-                and (entity.device_class or entity.original_device_class) == "restart"
-            ):
-                return entity.entity_id
+        if (entry.unique_id or "").upper() == target:
+            owner_id = entry.data.get(_CONF_SOURCE_CONFIG_ENTRY_ID)
+            return hass.config_entries.async_get_entry(owner_id) if owner_id else None
+    return None
+
+
+def find_restart_button(hass: HomeAssistant, source: str) -> str | None:
+    """Return the enabled restart button of the device behind a proxy."""
+    owner = esphome_entry_for_source(hass, source)
+    if owner is None:
+        return None
+    for entity in er.async_entries_for_config_entry(er.async_get(hass), owner.entry_id):
+        if (
+            entity.domain == "button"
+            and entity.disabled_by is None
+            and (entity.device_class or entity.original_device_class) == "restart"
+        ):
+            return entity.entity_id
     return None
 
 

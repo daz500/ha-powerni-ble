@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Any
 
@@ -36,6 +37,8 @@ from .const import (
     MIN_SCAN_INTERVAL_MINUTES,
     SERVICE_UUID,
 )
+from .pairing import PairingError, PairingSession, pairing_action
+from .proxy import esphome_entry_for_source
 
 _MANUAL_CHOICE = "__manual__"
 _MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
@@ -219,6 +222,12 @@ class PowerNIConfigFlow(ConfigFlow, domain=DOMAIN):
 class PowerNIOptionsFlow(OptionsFlow):
     """Handle options flow for Power NI Keypad+ BLE."""
 
+    _pair_source: str = ""
+    _pair_session: PairingSession | None = None
+    _pair_task: asyncio.Task[None] | None = None
+    _pin_task: asyncio.Task[bool] | None = None
+    _pair_result: str = "pair_success"
+
     def _paired_labels(self, coordinator: Any) -> str:
         """Name the proxies that have read this meter, so can act as fallbacks."""
         names = []
@@ -228,6 +237,103 @@ class PowerNIOptionsFlow(OptionsFlow):
         return ", ".join(names) or "-"
 
     async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose between changing settings and pairing another proxy."""
+        return self.async_show_menu(step_id="init", menu_options=["settings", "pair_proxy"])
+
+    async def async_step_pair_proxy(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Choose which proxy to pair with the meter."""
+        coordinator = getattr(self.config_entry, "runtime_data", None)
+        if coordinator is None:
+            return self.async_abort(reason="not_loaded")
+        if user_input is not None:
+            self._pair_source = user_input[CONF_PROXY_SOURCE]
+            if pairing_action(self.hass, self._pair_source) is None:
+                return self.async_abort(reason="pair_unsupported")
+            self._pair_session = PairingSession(coordinator, self._pair_source)
+            return await self.async_step_pair_ready()
+
+        choices: dict[str, str] = {}
+        scanners = async_scanner_devices_by_address(
+            self.hass, coordinator.address, connectable=True
+        )
+        for sd in sorted(scanners, key=lambda sd: sd.advertisement.rssi, reverse=True):
+            source = sd.scanner.source.upper()
+            # Local adapters pair through the operating system instead.
+            if (
+                source in coordinator._paired_sources
+                or esphome_entry_for_source(self.hass, source) is None
+            ):
+                continue
+            label = f"{sd.scanner.name} ({sd.advertisement.rssi} dBm)"
+            if pairing_action(self.hass, source) is None:
+                label += " - needs pairing add-on"
+            choices[source] = label
+        if not choices:
+            return self.async_abort(reason="no_proxies")
+        return self.async_show_form(
+            step_id="pair_proxy",
+            data_schema=vol.Schema({vol.Required(CONF_PROXY_SOURCE): vol.In(choices)}),
+            description_placeholders={"paired": self._paired_labels(coordinator)},
+        )
+
+    async def async_step_pair_ready(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the PIN before starting, as the keypad only waits 30 seconds."""
+        assert self._pair_session is not None
+        if user_input is not None:
+            return await self.async_step_pair_progress()
+        return self.async_show_form(
+            step_id="pair_ready",
+            data_schema=vol.Schema({}),
+            description_placeholders={"pin": self._pair_session.pin},
+        )
+
+    async def async_step_pair_progress(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show progress while the proxy connects, waits for the PIN, and is tested."""
+        assert self._pair_session is not None
+        if self._pair_task is None or self._pin_task is None:
+            pin_wanted = asyncio.Event()
+            self._pair_task = self.hass.async_create_task(
+                self._pair_session.async_run(pin_wanted)
+            )
+            self._pin_task = self.hass.async_create_task(pin_wanted.wait())
+            pin_task = self._pin_task
+            self._pair_task.add_done_callback(lambda _task: pin_task.cancel())
+
+        if not self._pair_task.done():
+            waiting = not self._pin_task.done()
+            return self.async_show_progress(
+                step_id="pair_progress",
+                progress_action="connecting" if waiting else "enter_pin",
+                description_placeholders={"pin": self._pair_session.pin},
+                progress_task=self._pin_task if waiting else self._pair_task,
+            )
+        try:
+            await self._pair_task
+        except PairingError as err:
+            self._pair_result = err.reason
+        return self.async_show_progress_done(next_step_id="pair_done")
+
+    async def async_step_pair_done(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Report the outcome."""
+        return self.async_abort(reason=self._pair_result)
+
+    @callback
+    def async_remove(self) -> None:
+        """Stop pairing if the dialog is closed."""
+        if self._pair_task is not None:
+            self._pair_task.cancel()
+
+    async def async_step_settings(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Manage poll interval and optional proxy pinning."""
@@ -302,7 +408,7 @@ class PowerNIOptionsFlow(OptionsFlow):
             scanner_choices[current_proxy] = f"{current_proxy} (configured)"
 
         return self.async_show_form(
-            step_id="init",
+            step_id="settings",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_SCAN_INTERVAL, default=current_interval): vol.All(

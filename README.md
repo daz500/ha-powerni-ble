@@ -94,25 +94,32 @@ If your Home Assistant machine is close enough to reach your keypad directly:
 <details>
 <summary><strong>Option B: ESPHome Bluetooth Proxy (e.g., ESP32 or Everything Presence Lite)</strong></summary>
 
-Standard ESPHome Bluetooth Proxies can't show a 6-digit pairing PIN on their own, so we temporarily add a small pairing helper to your proxy. Once paired, your proxy remembers the keypad permanently — even after you remove the helper and update it normally:
+Standard ESPHome proxies can't do the 6-digit PIN pairing on their own, so the proxy needs a small add-on. You install it once, then pair from Home Assistant:
 
-1. In the ESPHome Dashboard, edit your existing Bluetooth Proxy YAML and add these lines (replacing the Bluetooth address with your keypad's address, and picking any 6-digit PIN):
+> [!WARNING]
+> **Everything Presence Lite:** firmware 1.4.4 and later turns on `sram1_as_iram`. On a device with an older bootloader, a wireless update with that setting stops it starting, and it then needs a USB flash. Unless you know your bootloader supports it, add this to the proxy's YAML before installing:
+> ```yaml
+> esp32:
+>   framework:
+>     advanced:
+>       sram1_as_iram: false
+> ```
+
+1. In the ESPHome Dashboard, edit the proxy's YAML and add this. If it already has a `packages:` section, add the `powerni_pairing` lines there instead:
    ```yaml
-   substitutions:
-     powerni_mac: "AA:BB:CC:DD:EE:FF"
-     powerni_pin: "123456"
-
    packages:
-     powerni_pair:
+     powerni_pairing:
        url: https://github.com/rorygallagher2024/ha-powerni-ble
        ref: main
-       files: [examples/esphome-pair-package.yaml]
+       files: [examples/esphome-pairing.yaml]
    ```
-2. Click **Install** to update the proxy wirelessly (your existing board settings, Wi-Fi, and sensors stay untouched).
-3. In Home Assistant, open that ESPHome device and press **Pair Power NI Meter**.
-4. When **Power NI Pairing Status** says `Enter 123456# on keypad`, type that 6-digit PIN followed by `#` on your physical Freedom Unit keypad.
-5. Wait ~35 seconds until status says **`Paired! Safe to remove pairing helper`**, then remove the `substitutions:` / `packages:` lines and click **Install** again — the pairing stays saved on the proxy.
-6. Leave **Bluetooth proxy / adapter** on **Automatic** in Power NI Keypad+ settings (it automatically remembers your paired proxy), or choose that proxy manually under **Configure**.
+2. Click **Install** to update the proxy wirelessly. The add-on can stay there for good.
+3. Close the phone app. In Home Assistant, open **Power NI Keypad+ → Configure → Pair another proxy** and choose the proxy.
+4. Type the PIN shown, followed by `#`, on the keypad when asked.
+
+Home Assistant then makes a test read through that proxy, and remembers it as a fallback if the read works. Repeat for as many proxies as you like.
+
+This needs the integration to be set up already. For your very first proxy, add the integration once the keypad is discovered, then follow these steps.
 
 *(Setting up a brand-new blank ESP32 with no existing ESPHome config? See the standalone starter config in [examples/esphome-pair-helper.yaml](examples/esphome-pair-helper.yaml).)*
 
@@ -339,7 +346,7 @@ The Freedom Unit only allows one Bluetooth connection at a time, so Home Assista
 - **Pauses cleanly for the phone app:** While the Power NI app is connected to your meter, Home Assistant notices the meter is busy, pauses quietly in **`Waiting for meter`** status without error logs, and catches up as soon as the app disconnects (after 30 minutes of silence it switches to **`Error`** so prolonged issues are visible, while still auto-recovering the moment the meter reappears).
 - **Live progress updates:** Pressing **Refresh** updates **Poll status** immediately and shows **Balance**, **Days left**, and **Current load** in ~6–10 seconds without waiting for slower spend figures to finish.
 - **Automatic retries:** If Bluetooth drops mid-read, it pauses briefly and retries once right away, then falls back to quick retries (`1`, `2`, and `5` minutes) until the meter is back.
-- **Falls back to another paired proxy:** If your usual proxy stops hearing the meter or can't connect, Home Assistant uses another proxy that has already read this meter, then switches back. A chosen proxy is never swapped for one that hasn't been paired. To add a fallback, pair a second proxy, select it under **Configure**, press **Refresh** once, then switch back.
+- **Falls back to another paired proxy:** If your usual proxy stops hearing the meter or can't connect, Home Assistant uses another proxy that has already read this meter, then switches back. A chosen proxy is never swapped for one that hasn't been paired. To add a fallback, use **Configure → Pair another proxy**.
 - **Restarts a stuck proxy (optional):** Some ESPHome proxies stay online but stop hearing Bluetooth. When enabled, Home Assistant presses the proxy's restart button after about 10–15 minutes if it hears no Bluetooth devices at all, or about 30–35 minutes if only the meter is missing while another proxy can still hear it. It waits at least an hour between restarts and stops after 3. It doesn't restart when no proxy can hear the meter, since that usually means the phone app is connected.
 - **Repair notices:** After two hours without a reading, or with your usual proxy not working, a notice appears under **Settings → System → Repairs**. It clears itself on recovery.
 - **No sudden "Unavailable" flickers:** Readings stay visible during brief Bluetooth dropouts and only go unavailable if a reading is over 24 hours old (or 3 missed polls).

@@ -32,15 +32,46 @@
   "options": {
     "step": {
       "init": {
+        "title": "Power NI Keypad+",
+        "menu_options": {
+          "settings": "Settings",
+          "pair_proxy": "Pair another proxy"
+        }
+      },
+      "settings": {
         "title": "Power NI Keypad+ Options",
-        "description": "Adjust how often Home Assistant checks your Freedom Unit (1 to 1440 minutes, default 15) and optionally choose a specific paired Bluetooth proxy or adapter.\n\nIf that proxy stops hearing the meter, Home Assistant uses another proxy that has read it before. **Proxies that have read this meter:** {paired}. To add a fallback, pair another proxy, select it here, press Refresh once, then switch back.",
+        "description": "Adjust how often Home Assistant checks your Freedom Unit (1 to 1440 minutes, default 15) and optionally choose a specific paired Bluetooth proxy or adapter.\n\nIf that proxy stops hearing the meter, Home Assistant uses another proxy that has read it before. **Proxies that have read this meter:** {paired}.",
         "data": {
           "scan_interval": "Poll interval (minutes)",
           "proxy_source": "Bluetooth proxy / adapter",
           "auto_sync_history": "Automatically sync 14-day energy history (every 6 hours)",
           "restart_proxy": "Restart the Bluetooth proxy automatically if it stops hearing the meter"
         }
+      },
+      "pair_proxy": {
+        "title": "Pair another proxy",
+        "description": "Choose the ESPHome proxy to pair with your meter. It then acts as a fallback. Pick one with a signal stronger than -80 dBm if you can (closer to 0 is stronger).\n\nProxies that have read this meter: {paired}",
+        "data": {
+          "proxy_source": "Bluetooth proxy"
+        }
+      },
+      "pair_ready": {
+        "title": "Go to the keypad",
+        "description": "1. Fully close the Power NI Keypad+ app on every phone.\n2. Stand at the keypad with this screen open.\n3. Select **Submit**. When this screen asks for the PIN, type **{pin}#** on the keypad within 30 seconds."
       }
+    },
+    "progress": {
+      "connecting": "Connecting to the meter. This can take up to a minute.\n\nGet ready to type **{pin}#**.",
+      "enter_pin": "Type **{pin}#** on the keypad now.\n\nThe proxy then restarts and a test read is made, which can take two to three minutes."
+    },
+    "abort": {
+      "not_loaded": "The integration is not running. Reload it and try again.",
+      "no_proxies": "No other ESPHome proxy can currently hear the meter.",
+      "pair_unsupported": "This proxy's firmware can't pair with the meter yet. In ESPHome, add the following to the end of its YAML, install it, then try again. If the file already has a packages section, add the powerni_pairing lines to that section.\n\n```yaml\npackages:\n  powerni_pairing:\n    url: https://github.com/rorygallagher2024/ha-powerni-ble\n    ref: main\n    files: [examples/esphome-pairing.yaml]\n```",
+      "pair_not_found": "The proxy could not connect to the meter. Close the phone app, or turn the keypad's Bluetooth off and on (see the troubleshooting guide), then try again.",
+      "pair_failed": "The PIN was not accepted in time. Wait a minute for the proxy to restart, then try again.",
+      "pair_unverified": "The proxy paired with the meter, but the test read failed, so it has not been added as a fallback. Try again, or choose a proxy closer to the keypad.",
+      "pair_success": "Paired. The test read worked, and this proxy is now a fallback."
     }
   },
   "entity": {

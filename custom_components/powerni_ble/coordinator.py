@@ -797,6 +797,14 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
             max_attempts=3,
         )
 
+    def async_add_paired_source(self, source: str) -> None:
+        """Remember a newly paired proxy as a fallback."""
+        key = source.upper()
+        self._auth_failed_at.pop(key, None)
+        if key not in self._paired_sources:
+            self._paired_sources.append(key)
+            self._store.async_delay_save(self._stored_state, STORE_SAVE_DELAY_SECONDS)
+
     def _record_working_source(self, source: str | None) -> None:
         """Remember a proxy that completed a read as paired."""
         if not source:

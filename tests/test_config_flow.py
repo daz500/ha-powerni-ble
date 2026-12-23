@@ -231,9 +231,13 @@ async def test_options_flow_lists_scanners_and_saves(hass: HomeAssistant) -> Non
         return_value=[scanner_dev],
     ):
         result = await hass.config_entries.options.async_init(entry.entry_id)
+        assert result["type"] is FlowResultType.MENU
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "settings"}
+        )
 
         assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "init"
+        assert result["step_id"] == "settings"
         assert result["data_schema"] is not None
 
         result2 = await hass.config_entries.options.async_configure(
@@ -282,6 +286,10 @@ async def test_options_flow_shows_active_automatic_proxy_label(
         return_value=[weak_scanner, strong_scanner],
     ):
         result = await hass.config_entries.options.async_init(entry.entry_id)
+        assert result["type"] is FlowResultType.MENU
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "settings"}
+        )
 
     assert result["type"] is FlowResultType.FORM
     assert result["data_schema"] is not None

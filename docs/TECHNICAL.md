@@ -21,6 +21,7 @@ Low-level Bluetooth protocol details, Home Assistant entity metadata, polling in
 Stock ESPHome `bluetooth_proxy` compiles with `io_capability: none`, so it cannot display a 6-digit passkey during initial SMP pairing. However, ESP-IDF persists BLE bonds in NVS flash (`CONFIG_BT_BLE_SMP_BOND_NVS_FLASH=y`) across OTA firmware updates:
 
 - `examples/esphome-pair-package.yaml` sets `esp32_ble: io_capability: display_only` and uses a one-shot `ble_client` (`auto_connect: false`) triggered by a template button to request `ESP_BLE_SEC_ENCRYPT_MITM` with a static 6-digit passkey, verifies the target BDA via `esp_ble_get_bond_device_list()`, and disconnects after 35s.
+- `examples/esphome-pairing.yaml` is the version used by **Pair another proxy**. It exposes an `esphome.<device>_powerni_pair` action taking the meter address and a one-time PIN, and reports back with `esphome.powerni_pairing` events. Security settings are applied at runtime, and the proxy restarts afterwards to clear them.
 - Once bonded, removing the package and flashing normal `bluetooth_proxy` firmware leaves the LTK intact in NVS flash.
 - `error: 102` corresponds to `ESP_AUTH_SMP_CONN_TOUT` (the ~30-second SMP passkey timeout expired before `NNNNNN#` was entered on the keypad).
 
