@@ -10,7 +10,6 @@ import probatio as vol
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
     async_discovered_service_info,
-    async_scanner_by_source,
     async_scanner_devices_by_address,
 )
 from homeassistant.config_entries import (
@@ -38,7 +37,11 @@ from .const import (
     SERVICE_UUID,
 )
 from .pairing import PairingError, PairingSession, pairing_action
-from .proxy import esphome_entry_for_source
+from .proxy import (
+    canonical_source,
+    esphome_entry_for_source,
+    scanner_for_source,
+)
 
 _MANUAL_CHOICE = "__manual__"
 _MAC_RE = re.compile(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
@@ -232,7 +235,7 @@ class PowerNIOptionsFlow(OptionsFlow):
         """Name the proxies that have read this meter, so can act as fallbacks."""
         names = []
         for source in getattr(coordinator, "_paired_sources", []):
-            scanner = async_scanner_by_source(self.hass, source)
+            scanner = scanner_for_source(self.hass, source)
             names.append(scanner.name if scanner is not None else source)
         return ", ".join(names) or "-"
 
@@ -261,7 +264,7 @@ class PowerNIOptionsFlow(OptionsFlow):
             self.hass, coordinator.address, connectable=True
         )
         for sd in sorted(scanners, key=lambda sd: sd.advertisement.rssi, reverse=True):
-            source = sd.scanner.source.upper()
+            source = canonical_source(self.hass, sd.scanner.source)
             # Local adapters pair through the operating system instead.
             if (
                 source in coordinator._paired_sources
@@ -389,14 +392,16 @@ class PowerNIOptionsFlow(OptionsFlow):
         if preferred_source:
             preferred_label = preferred_source
             for sd in scanners:
-                if sd.scanner.source.upper() == preferred_source.upper():
+                if canonical_source(self.hass, sd.scanner.source) == canonical_source(
+                    self.hass, preferred_source
+                ):
                     preferred_label = sd.scanner.name
                     break
             auto_label = f"Automatic (currently: {preferred_label})"
 
         scanner_choices: dict[str, str] = {"": auto_label}
         for sd in scanners:
-            source = sd.scanner.source
+            source = canonical_source(self.hass, sd.scanner.source)
             label = sd.scanner.name
             if source.upper() in label.upper():
                 scanner_choices[source] = f"{label} ({sd.advertisement.rssi} dBm)"
