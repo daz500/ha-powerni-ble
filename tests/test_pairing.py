@@ -167,3 +167,4 @@ async def test_proxy_without_helper_explains_what_to_install(
     result = await _choose_proxy(hass, env)
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "pair_unsupported"
+    assert "github.com" in result["description_placeholders"]["repo_url"]

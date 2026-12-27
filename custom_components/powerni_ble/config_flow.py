@@ -34,6 +34,7 @@ from .const import (
     MAX_SCAN_INTERVAL_MINUTES,
     METER_NAME_REGEX,
     MIN_SCAN_INTERVAL_MINUTES,
+    REPOSITORY_URL,
     SERVICE_UUID,
 )
 from .pairing import PairingError, PairingSession, pairing_action
@@ -256,7 +257,10 @@ class PowerNIOptionsFlow(OptionsFlow):
         if user_input is not None:
             self._pair_source = user_input[CONF_PROXY_SOURCE]
             if pairing_action(self.hass, self._pair_source) is None:
-                return self.async_abort(reason="pair_unsupported")
+                return self.async_abort(
+                    reason="pair_unsupported",
+                    description_placeholders={"repo_url": REPOSITORY_URL},
+                )
             self._pair_session = PairingSession(coordinator, self._pair_source)
             return await self.async_step_pair_ready()
 
@@ -332,7 +336,10 @@ class PowerNIOptionsFlow(OptionsFlow):
         """Report the outcome."""
         return self.async_abort(
             reason=self._pair_result,
-            description_placeholders={"proxy": proxy_name(self.hass, self._pair_source)},
+            description_placeholders={
+                "proxy": proxy_name(self.hass, self._pair_source),
+                "repo_url": REPOSITORY_URL,
+            },
         )
 
     @callback

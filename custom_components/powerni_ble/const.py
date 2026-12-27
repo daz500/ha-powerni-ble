@@ -83,6 +83,7 @@ PAIRING_LEARN_MORE_URL = (
     "#prerequisites-one-time-6-digit-pin-pairing"
 )
 
+REPOSITORY_URL = "https://github.com/rorygallagher2024/ha-powerni-ble"
 TROUBLESHOOTING_URL = (
     "https://github.com/rorygallagher2024/ha-powerni-ble#troubleshooting"
 )
