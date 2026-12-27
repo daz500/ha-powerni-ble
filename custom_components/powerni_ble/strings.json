@@ -152,6 +152,15 @@
       },
       "fallback_proxies": {
         "name": "Fallback proxies"
+      },
+      "meter_days_left_status": {
+        "name": "Meter days left status"
+      },
+      "estimated_credit_hours": {
+        "name": "Estimated credit remaining"
+      },
+      "estimated_credit_exhaustion": {
+        "name": "Estimated credit exhaustion"
       }
     },
     "button": {
@@ -165,11 +174,17 @@
     "number": {
       "poll_interval": {
         "name": "Poll interval"
+      },
+      "credit_warning_hours": {
+        "name": "Credit warning lead time"
       }
     },
     "binary_sensor": {
       "updating": {
         "name": "Updating"
+      },
+      "credit_warning": {
+        "name": "Low credit warning"
       }
     }
   },
@@ -188,4 +203,3 @@
     }
   }
 }
-

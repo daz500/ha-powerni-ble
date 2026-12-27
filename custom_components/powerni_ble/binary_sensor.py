@@ -24,7 +24,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up Power NI BLE binary sensors from a config entry."""
     coordinator = entry.runtime_data
-    async_add_entities([PowerNIUpdatingBinarySensor(coordinator)])
+    async_add_entities([PowerNIUpdatingBinarySensor(coordinator), PowerNICreditWarningBinarySensor(coordinator)])
 
 
 class PowerNIUpdatingBinarySensor(
@@ -57,3 +57,23 @@ class PowerNIUpdatingBinarySensor(
     def is_on(self) -> bool:
         """Return True while connecting, reading, or retrying a poll."""
         return self.coordinator.is_polling
+
+
+class PowerNICreditWarningBinarySensor(PowerNIUpdatingBinarySensor):
+    """Expose low-credit warning for automations, unavailable if inputs are stale."""
+
+    _attr_translation_key = "credit_warning"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = None
+
+    def __init__(self, coordinator: PowerNIDataUpdateCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.address}_credit_warning"
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.credit_warning_active is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        return self.coordinator.credit_warning_active

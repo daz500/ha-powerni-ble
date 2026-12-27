@@ -144,12 +144,12 @@ ALL_SECTIONS = frozenset(
 # Entity keys belonging to each polling section. When every entity in a section
 # is disabled in Home Assistant's entity registry, that section is skipped.
 SECTION_ENTITY_KEYS: dict[str, tuple[str, ...]] = {
-    SECTION_BALANCE: ("balance", "days_left", "last_top_up", "last_top_up_time"),
+    SECTION_BALANCE: ("balance", "days_left", "last_top_up", "last_top_up_time", "meter_days_left_status", "estimated_credit_hours", "estimated_credit_exhaustion", "credit_warning"),
     SECTION_LIVE: ("current_load_kw", "current_cost_per_hour"),
     SECTION_UNITS: ("total_import_kwh",),
     SECTION_EXPORT: ("total_export_kwh",),
     SECTION_RATE: ("unit_rate",),
-    SECTION_SPEND: ("yesterday_cost", "last_7_days_cost", "last_month_cost"),
+    SECTION_SPEND: ("yesterday_cost", "last_7_days_cost", "last_month_cost", "estimated_credit_hours", "estimated_credit_exhaustion", "credit_warning"),
     SECTION_MONTHLY: (
         "monthly_usage", "monthly_spend_history", "rolling_12_month_spend",
         "average_monthly_spend", "highest_monthly_spend", "lowest_monthly_spend",

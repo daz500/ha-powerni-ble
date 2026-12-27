@@ -93,6 +93,10 @@ from .const import (
     retry_interval_minutes,
     sections_due,
 )
+from .credit import (
+    CONF_CREDIT_WARNING_HOURS, DEFAULT_CREDIT_WARNING_HOURS,
+    CreditForecast, forecast_credit, warning_active,
+)
 from .proxy import (
     async_press_restart,
     canonical_source,
@@ -229,6 +233,7 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
         self._survey_task: asyncio.Task[None] | None = None
         # Last freshly read balance, compared with the next to detect top-ups.
         self._top_up_baseline: float | None = None
+        self._credit_alert_active: bool | None = None
         self._store: Store[dict[str, Any]] = Store(
             hass, STORE_VERSION, f"{DOMAIN}.{config_entry.entry_id}"
         )
@@ -892,6 +897,59 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
         """Start the clock for the unreachable-meter alert."""
         if self._failing_since is None:
             self._failing_since = time.monotonic()
+
+    @property
+    def credit_warning_hours(self) -> int:
+        """Warning lead time, zero disables the warning."""
+        return int(self.config_entry.options.get(
+            CONF_CREDIT_WARNING_HOURS, DEFAULT_CREDIT_WARNING_HOURS
+        ))
+
+    def credit_forecast(self) -> CreditForecast | None:
+        """Use fresh balance and seven-day spend, not instantaneous load."""
+        if self.data is None:
+            return None
+        return forecast_credit(
+            self.data.balance, self.data.last_7_days_cost,
+            self.field_read_at.get("balance"), self.field_read_at.get("last_7_days_cost"),
+            dt_util.now(), timedelta(minutes=max(30, self.scan_interval_minutes * 3)),
+        )
+
+    @property
+    def credit_warning_active(self) -> bool | None:
+        return warning_active(self.credit_forecast(), self.credit_warning_hours)
+
+    def async_start_credit_monitor(self) -> Callable[[], None]:
+        """Update the countdown and warning without polling the meter."""
+        return async_track_time_interval(
+            self.hass, self.async_check_credit, timedelta(minutes=1)
+        )
+
+    async def async_check_credit(self, _now: datetime | None = None) -> None:
+        """Issue a single persistent notification per low-credit episode."""
+        self.async_update_listeners()
+        forecast = self.credit_forecast()
+        active = warning_active(forecast, self.credit_warning_hours)
+        if active is None or active == self._credit_alert_active:
+            return
+        service = "create" if active else "dismiss"
+        if not self.hass.services.has_service("persistent_notification", service):
+            return
+        payload = {"notification_id": f"{DOMAIN}_credit_{self.address.replace(':', '')}"}
+        if active and forecast is not None:
+            payload.update({
+                "title": f"Power NI low credit — {self.device_name}",
+                "message": (
+                    f"Estimated credit remaining: {forecast.hours_remaining:.1f} hours. "
+                    f"Estimated exhaustion: {dt_util.as_local(forecast.exhaustion):%d %b %Y %H:%M}. "
+                    "Based on seven-day spending and the latest meter balance. "
+                    "Check your meter and top up; actual remaining time may differ."
+                ),
+            })
+        await self.hass.services.async_call(
+            "persistent_notification", service, payload, blocking=True
+        )
+        self._credit_alert_active = active
 
     def async_start_health_monitor(self) -> Callable[[], None]:
         """Check proxy health and alerts on a timer, independent of the poll interval."""

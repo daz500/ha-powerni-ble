@@ -107,6 +107,13 @@ SENSORS: tuple[PowerNISensorEntityDescription, ...] = (
         ),
     ),
     PowerNISensorEntityDescription(
+        key="meter_days_left_status",
+        translation_key="meter_days_left_status",
+        icon="mdi:calendar-clock",
+        freshness_key="days_left",
+        value_fn=lambda data: data.days_left_status,
+    ),
+    PowerNISensorEntityDescription(
         key="current_load_kw",
         translation_key="current_load",
         device_class=SensorDeviceClass.POWER,
@@ -299,9 +306,52 @@ class PowerNIStatusSensorEntityDescription(SensorEntityDescription):
     value_fn: Callable[[PowerNIDataUpdateCoordinator], StateType | datetime]
     attrs_fn: Callable[[PowerNIDataUpdateCoordinator], dict[str, Any] | None] | None = None
     icon_fn: Callable[[PowerNIDataUpdateCoordinator], str] | None = None
+    available_fn: Callable[[PowerNIDataUpdateCoordinator], bool] | None = None
+
+
+def _credit_attrs(c: PowerNIDataUpdateCoordinator) -> dict[str, Any] | None:
+    forecast = c.credit_forecast()
+    if forecast is None:
+        return None
+    return {
+        "basis": "last_7_days_spend",
+        "average_daily_spend_gbp": round(forecast.daily_spend, 2),
+        "balance_read_at": forecast.balance_read_at.isoformat(),
+        "spend_read_at": forecast.spend_read_at.isoformat(),
+    }
+
+
+def _credit_hours(c: PowerNIDataUpdateCoordinator) -> float | None:
+    forecast = c.credit_forecast()
+    return forecast.hours_remaining if forecast else None
+
+
+def _credit_exhaustion(c: PowerNIDataUpdateCoordinator) -> datetime | None:
+    forecast = c.credit_forecast()
+    return forecast.exhaustion if forecast else None
 
 
 STATUS_SENSORS: tuple[PowerNIStatusSensorEntityDescription, ...] = (
+    PowerNIStatusSensorEntityDescription(
+        key="estimated_credit_hours",
+        translation_key="estimated_credit_hours",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        suggested_display_precision=1,
+        icon="mdi:clock-alert-outline",
+        value_fn=_credit_hours,
+        attrs_fn=_credit_attrs,
+        available_fn=lambda c: c.credit_forecast() is not None,
+    ),
+    PowerNIStatusSensorEntityDescription(
+        key="estimated_credit_exhaustion",
+        translation_key="estimated_credit_exhaustion",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:calendar-alert",
+        value_fn=_credit_exhaustion,
+        attrs_fn=_credit_attrs,
+        available_fn=lambda c: c.credit_forecast() is not None,
+    ),
     PowerNIStatusSensorEntityDescription(
         key="poll_status",
         translation_key="poll_status",
@@ -395,8 +445,9 @@ class PowerNIStatusSensor(
 
     @property
     def available(self) -> bool:
-        """Stay available after failed polls; these describe past events."""
-        return True
+        """Respect freshness for forecasts; keep historical diagnostics visible."""
+        check = self.entity_description.available_fn
+        return check(self.coordinator) if check is not None else True
 
     @property
     def icon(self) -> str | None:

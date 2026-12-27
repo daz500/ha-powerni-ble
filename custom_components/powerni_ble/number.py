@@ -18,6 +18,7 @@ from .const import (
     clamp_scan_interval,
 )
 from .coordinator import PowerNIDataUpdateCoordinator
+from .credit import CONF_CREDIT_WARNING_HOURS, MAX_CREDIT_WARNING_HOURS
 
 
 async def async_setup_entry(
@@ -27,7 +28,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up Power NI BLE number entities from a config entry."""
     coordinator = entry.runtime_data
-    async_add_entities([PowerNIPollIntervalNumber(coordinator)])
+    async_add_entities([PowerNIPollIntervalNumber(coordinator), PowerNICreditWarningNumber(coordinator)])
 
 
 class PowerNIPollIntervalNumber(
@@ -78,3 +79,30 @@ class PowerNIPollIntervalNumber(
                 options={**entry.options, CONF_SCAN_INTERVAL: minutes},
             )
         self.async_write_ha_state()
+
+
+class PowerNICreditWarningNumber(PowerNIPollIntervalNumber):
+    """Adjust warning lead time; zero disables it."""
+
+    _attr_translation_key = "credit_warning_hours"
+    _attr_icon = "mdi:bell-alert-outline"
+    _attr_native_min_value = 0.0
+    _attr_native_max_value = float(MAX_CREDIT_WARNING_HOURS)
+    _attr_native_unit_of_measurement = UnitOfTime.HOURS
+
+    def __init__(self, coordinator: PowerNIDataUpdateCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.address}_credit_warning_hours"
+
+    @property
+    def native_value(self) -> float:
+        return float(self.coordinator.credit_warning_hours)
+
+    async def async_set_native_value(self, value: float) -> None:
+        hours = max(0, min(MAX_CREDIT_WARNING_HOURS, round(value)))
+        entry = self.coordinator.config_entry
+        self.hass.config_entries.async_update_entry(
+            entry, options={**entry.options, CONF_CREDIT_WARNING_HOURS: hours}
+        )
+        self.async_write_ha_state()
+        await self.coordinator.async_check_credit()

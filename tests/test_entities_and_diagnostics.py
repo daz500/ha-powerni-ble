@@ -35,6 +35,11 @@ from tests.helpers import (
 EXPECTED_ENTITIES: dict[str, tuple[str, EntityCategory | None]] = {
     f"{TEST_ADDRESS}_balance": ("B1234567 Balance", None),
     f"{TEST_ADDRESS}_days_left": ("B1234567 Days left", None),
+    f"{TEST_ADDRESS}_meter_days_left_status": ("B1234567 Meter days left status", None),
+    f"{TEST_ADDRESS}_estimated_credit_hours": ("B1234567 Estimated credit remaining", None),
+    f"{TEST_ADDRESS}_estimated_credit_exhaustion": ("B1234567 Estimated credit exhaustion", None),
+    f"{TEST_ADDRESS}_credit_warning": ("B1234567 Low credit warning", None),
+    f"{TEST_ADDRESS}_credit_warning_hours": ("B1234567 Credit warning lead time", EntityCategory.CONFIG),
     f"{TEST_ADDRESS}_current_load_kw": ("B1234567 Current load", None),
     f"{TEST_ADDRESS}_current_cost_per_hour": ("B1234567 Current cost rate", None),
     f"{TEST_ADDRESS}_total_import_kwh": ("B1234567 Total import energy", None),
@@ -81,7 +86,7 @@ EXPECTED_ENTITIES: dict[str, tuple[str, EntityCategory | None]] = {
 async def test_setup_entities_actions_and_unload(
     hass: HomeAssistant, enable_bluetooth: None
 ) -> None:
-    """Full entry setup registers 27 translated entities and supports controls + unload."""
+    """Full entry setup registers 32 translated entities and supports controls + unload."""
     sample = make_sample_meter_data()
     fake_client = MagicMock(is_connected=True, disconnect=AsyncMock())
     scanner = make_scanner_device(rssi=-73)
@@ -106,7 +111,7 @@ async def test_setup_entities_actions_and_unload(
 
     entity_reg = er.async_get(hass)
     entries = er.async_entries_for_config_entry(entity_reg, entry.entry_id)
-    assert len(entries) == 27
+    assert len(entries) == 32
 
     by_unique_id = {ent.unique_id: ent for ent in entries}
     assert set(by_unique_id) == set(EXPECTED_ENTITIES)

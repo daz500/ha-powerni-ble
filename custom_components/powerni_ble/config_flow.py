@@ -356,6 +356,7 @@ class PowerNIOptionsFlow(OptionsFlow):
             return self.async_create_entry(
                 title="",
                 data={
+                    **self.config_entry.options,
                     CONF_SCAN_INTERVAL: int(user_input[CONF_SCAN_INTERVAL]),
                     CONF_PROXY_SOURCE: user_input.get(CONF_PROXY_SOURCE, ""),
                     CONF_AUTO_SYNC_HISTORY: bool(
