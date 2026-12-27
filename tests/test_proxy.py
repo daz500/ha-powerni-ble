@@ -11,6 +11,7 @@ from bleak.exc import BleakError
 from habluetooth import usage
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -38,6 +39,7 @@ from tests.helpers import (
     make_config_entry,
     make_sample_meter_data,
     make_scanner_device,
+    make_service_info,
 )
 
 PRIMARY = TEST_PROXY_SOURCE
@@ -453,3 +455,80 @@ async def test_setup_during_outage_still_loads(hass: HomeAssistant) -> None:
         assert state is not None
         assert state.state == "unavailable"
         assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_proxy_is_recognised_under_its_wifi_address(
+    hass: HomeAssistant, radio: Radio
+) -> None:
+    """A proxy re-registered under its Wi-Fi address is still the chosen one."""
+    wifi = "11:22:33:44:55:64"
+    owner = MockConfigEntry(
+        domain="esphome",
+        unique_id=wifi.lower(),
+        data={"bluetooth_mac_address": PRIMARY, "device_name": "hall-proxy"},
+    )
+    owner.add_to_hass(hass)
+    MockConfigEntry(
+        domain="bluetooth",
+        unique_id=wifi,
+        data={"source_config_entry_id": owner.entry_id},
+    ).add_to_hass(hass)
+    coord = _coordinator(hass, paired=(PRIMARY,), restart_proxy=True)
+    radio.hears_meter(wifi)
+
+    assert coord._candidate_sources() == [PRIMARY]
+    device = coord._get_ble_device()
+    assert device is not None
+    assert coord._route_for(device) == PRIMARY
+    assert proxy_mod.esphome_entry_for_source(hass, PRIMARY) is owner
+    assert proxy_mod.seconds_since_scanner_heard_anything(hass, PRIMARY) == 0
+    assert "proxy-" in coord._format_proxy_label(PRIMARY)
+    await _run(coord, radio, 60, meter=(wifi,))
+    assert coord._proxy_fault_since is None
+
+    # Adverts under that address count, and connections are pinned to it.
+    coord._on_advertisement(make_service_info(source=wifi))
+    assert coord._last_adv_monotonic == radio.now
+    with (
+        patch.object(coord_mod, "establish_connection", AsyncMock()),
+        patch.object(coord_mod, "client_class_for_source") as pinned,
+    ):
+        await coord._async_connect(device, PRIMARY, lambda _client: None)
+    pinned.assert_called_once_with(wifi)
+
+    coord._record_working_source(wifi)
+    assert coord._paired_sources == [PRIMARY]
+
+
+async def test_proxies_are_shown_by_the_name_the_user_gave_them(
+    hass: HomeAssistant, radio: Radio
+) -> None:
+    """The main and fallback proxies are visible, under their Home Assistant names."""
+    registry = dr.async_get(hass)
+    for source, name, custom in (
+        (PRIMARY, "everything-presence-lite-aa27e0", "Front Room Sensor"),
+        (BACKUP, "Kitchen Sensor", None),
+    ):
+        entry = MockConfigEntry(domain="bluetooth", unique_id=source)
+        entry.add_to_hass(hass)
+        device = registry.async_get_or_create(
+            config_entry_id=entry.entry_id,
+            connections={(dr.CONNECTION_BLUETOOTH, source)},
+            name=f"{name} ({source})",
+        )
+        registry.async_update_device(device.id, name_by_user=custom)
+    coord = _coordinator(hass)
+    assert coord.fallback_proxies == "None"
+    assert coord.active_proxy is None
+
+    coord.async_add_paired_source(BACKUP)
+    radio.hears_meter(PRIMARY)
+    coord._record_working_source(PRIMARY)
+    assert coord.active_proxy == "Front Room Sensor"
+    assert coord.fallback_proxies == "Kitchen Sensor"
+    assert coord.proxy_details() == [
+        {"name": "Front Room Sensor", "role": "main", "hears_meter": True, "signal_dbm": -72},
+        {"name": "Kitchen Sensor", "role": "fallback", "hears_meter": False, "signal_dbm": None},
+    ]
+    # Unknown to Home Assistant's device list: fall back to the address.
+    assert proxy_mod.proxy_name(hass, UNPAIRED) == UNPAIRED

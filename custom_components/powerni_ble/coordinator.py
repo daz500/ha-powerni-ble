@@ -94,10 +94,12 @@ from .const import (
 )
 from .proxy import (
     async_press_restart,
+    canonical_source,
     client_class_for_source,
     connected_source,
     find_restart_button,
     heard_recently,
+    proxy_name,
     seconds_since_scanner_heard_anything,
     visible_scanners,
 )
@@ -305,7 +307,8 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
         ):
             if (
                 self.proxy_source
-                and scanner_dev.scanner.source.upper() != self.proxy_source.upper()
+                and canonical_source(self.hass, scanner_dev.scanner.source)
+                != canonical_source(self.hass, self.proxy_source)
             ):
                 continue
             if scanner_dev.advertisement.rssi is not None:
@@ -321,7 +324,8 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
             return
         if (
             self.proxy_source
-            and service_info.source.upper() != self.proxy_source.upper()
+            and canonical_source(self.hass, service_info.source)
+            != canonical_source(self.hass, self.proxy_source)
         ):
             return
 
@@ -662,17 +666,12 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
     def _format_proxy_label(self, source: str | None) -> str:
         """Return a human-readable adapter or ESPHome proxy label for Repair issues."""
         if source:
-            target = source.upper()
-            scanner_dev = visible_scanners(self.hass, self.address).get(target)
-            scanner = (
-                scanner_dev.scanner
-                if scanner_dev is not None
-                else bluetooth.async_scanner_by_source(self.hass, target)
+            scanner_dev = visible_scanners(self.hass, self.address).get(
+                canonical_source(self.hass, source)
             )
-            name = (scanner.name or "").strip() if scanner is not None else ""
-            if not name:
-                return source
-            return name if target in name.upper() else f"{name} ({source})"
+            return proxy_name(
+                self.hass, source, scanner_dev.scanner.name if scanner_dev else ""
+            )
         return "your Bluetooth adapter / proxy"
 
     def _raise_pairing_issue(self, source: str | None) -> None:
@@ -699,7 +698,48 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
     @property
     def primary_source(self) -> str | None:
         """Return the proxy normally used: the chosen one, else the sticky one."""
-        return (self.proxy_source or self._preferred_proxy_source or "").upper() or None
+        source = self.proxy_source or self._preferred_proxy_source
+        return canonical_source(self.hass, source) if source else None
+
+    @property
+    def fallback_sources(self) -> list[str]:
+        """Return the paired proxies that stand in for the main one."""
+        return [s for s in self._paired_sources if s != self.primary_source]
+
+    @property
+    def active_proxy(self) -> str | None:
+        """Return the name of the proxy used for the latest read."""
+        source = self._last_used_source
+        return proxy_name(self.hass, source) if source else None
+
+    @property
+    def fallback_proxies(self) -> str:
+        """Return the names of the fallback proxies."""
+        names = [proxy_name(self.hass, source) for source in self.fallback_sources]
+        text = ", ".join(names)
+        if not text:
+            return "None"
+        return text if len(text) <= 255 else f"{len(names)} proxies"
+
+    def proxy_details(self) -> list[dict[str, Any]]:
+        """Describe the main proxy and each fallback."""
+        visible = visible_scanners(self.hass, self.address)
+        main = self.primary_source
+        details = []
+        for source in [*([main] if main else []), *self.fallback_sources]:
+            scanner_dev = visible.get(source)
+            hears = scanner_dev is not None and heard_recently(scanner_dev, self.address)
+            details.append(
+                {
+                    "name": proxy_name(self.hass, source),
+                    "role": "main" if source == main else "fallback",
+                    "hears_meter": hears,
+                    "signal_dbm": (
+                        scanner_dev.advertisement.rssi if hears and scanner_dev else None
+                    ),
+                }
+            )
+        return details
 
     def _candidate_sources(self) -> list[str]:
         """Return known proxies that could reach the meter now, best first.
@@ -762,7 +802,9 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
         """Return the known proxy this BLEDevice belongs to (None: let HA choose)."""
         visible = visible_scanners(self.hass, self.address)
         candidates = self._candidate_sources()
-        reported = (_extract_ble_device_source(ble_device) or "").upper()
+        reported = canonical_source(
+            self.hass, _extract_ble_device_source(ble_device) or ""
+        )
         if reported in candidates:
             return reported
         # Local adapters do not report a source on the device.
@@ -770,7 +812,7 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
             if visible[source].ble_device is ble_device:
                 return source
         # Never let a chosen proxy be silently swapped for an unpaired one.
-        return self.proxy_source.upper() if self.proxy_source else None
+        return self.primary_source if self.proxy_source else None
 
     async def _async_connect(
         self,
@@ -786,8 +828,10 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
                 return scanner_dev.ble_device if scanner_dev else ble_device
             return self._require_ble_device()
 
+        # Match on the address the scanner is registered under right now.
+        live = visible_scanners(self.hass, self.address).get(route) if route else None
         return await establish_connection(
-            client_class_for_source(route),
+            client_class_for_source(live.scanner.source if live else route),
             ble_device,
             self.device_name,
             disconnected_callback=on_disconnect,
@@ -797,11 +841,20 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
             max_attempts=3,
         )
 
+    def async_add_paired_source(self, source: str) -> None:
+        """Remember a newly paired proxy as a fallback."""
+        key = canonical_source(self.hass, source)
+        self._auth_failed_at.pop(key, None)
+        if key not in self._paired_sources:
+            self._paired_sources.append(key)
+            self._store.async_delay_save(self._stored_state, STORE_SAVE_DELAY_SECONDS)
+            self.async_update_listeners()
+
     def _record_working_source(self, source: str | None) -> None:
         """Remember a proxy that completed a read as paired."""
         if not source:
             return
-        key = source.upper()
+        key = canonical_source(self.hass, source)
         self._auth_failed_at.pop(key, None)
         changed = False
         if key not in self._paired_sources:
@@ -817,7 +870,7 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
             and time.monotonic() - self._proxy_fault_since
             >= PROXY_REPLACE_AFTER_SECONDS
         ):
-            self._preferred_proxy_source = source
+            self._preferred_proxy_source = key
             self._proxy_fault_since = None
             changed = True
         if self._last_used_source != key:
@@ -1291,15 +1344,15 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
                         if is_auth_or_pairing_error(err):
                             self._raise_pairing_issue(used_source)
                             if used_source:
-                                self._auth_failed_at[used_source.upper()] = (
-                                    time.monotonic()
-                                )
+                                self._auth_failed_at[
+                                    canonical_source(self.hass, used_source)
+                                ] = time.monotonic()
                             if (
                                 not self.proxy_source
                                 and self._preferred_proxy_source
                                 and used_source
-                                and used_source.upper()
-                                == self._preferred_proxy_source.upper()
+                                and canonical_source(self.hass, used_source)
+                                == self.primary_source
                             ):
                                 self._preferred_proxy_source = None
                                 self._store.async_delay_save(

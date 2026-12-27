@@ -1,0 +1,131 @@
+# Lets the Power NI Keypad+ integration pair this ESPHome Bluetooth proxy with
+# your keypad from Home Assistant (Configure > Pair another proxy).
+#
+# Add this to the proxy's YAML and install it once. It can stay there for good:
+#
+#    packages:
+#      powerni_pairing:
+#        url: https://github.com/rorygallagher2024/ha-powerni-ble
+#        ref: main
+#        files: [examples/esphome-pairing.yaml]
+#
+# The meter address and PIN are sent by Home Assistant, so there is nothing to
+# edit. The security settings below are only applied while pairing. The proxy
+# restarts afterwards, which returns it to its normal settings; the pairing
+# itself is kept in flash.
+
+globals:
+  - id: powerni_pin
+    type: uint32_t
+    initial_value: "0"
+  - id: powerni_running
+    type: bool
+    initial_value: "false"
+
+ble_client:
+  # Placeholder address, replaced when pairing starts.
+  - mac_address: "02:00:00:00:00:01"
+    id: powerni_pairing_client
+    auto_connect: false
+    on_connect:
+      then:
+        - lambda: |-
+            esp_ble_io_cap_t io_cap = ESP_IO_CAP_OUT;
+            esp_ble_auth_req_t auth_req = ESP_LE_AUTH_REQ_BOND_MITM;
+            uint8_t key_size = 16;
+            uint8_t keys = ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK;
+            uint32_t passkey = id(powerni_pin);
+            esp_ble_gap_set_security_param(ESP_BLE_SM_IOCAP_MODE, &io_cap, sizeof(io_cap));
+            esp_ble_gap_set_security_param(ESP_BLE_SM_AUTHEN_REQ_MODE, &auth_req, sizeof(auth_req));
+            esp_ble_gap_set_security_param(ESP_BLE_SM_MAX_KEY_SIZE, &key_size, sizeof(key_size));
+            esp_ble_gap_set_security_param(ESP_BLE_SM_SET_INIT_KEY, &keys, sizeof(keys));
+            esp_ble_gap_set_security_param(ESP_BLE_SM_SET_RSP_KEY, &keys, sizeof(keys));
+            esp_ble_gap_set_security_param(ESP_BLE_SM_SET_STATIC_PASSKEY, &passkey, sizeof(passkey));
+            esp_ble_set_encryption(id(powerni_pairing_client)->get_remote_bda(), ESP_BLE_SEC_ENCRYPT_MITM);
+        - homeassistant.event:
+            event: esphome.powerni_pairing
+            data:
+              stage: enter_pin
+
+script:
+  - id: powerni_pair_run
+    mode: single
+    then:
+      - lambda: |-
+          id(powerni_running) = true;
+          // The client only connects to a device it hears while this is on.
+          id(powerni_pairing_client)->set_auto_connect(true);
+      # Finding the meter (up to 110 s, as a weak signal can need a few tries), then the keypad's 30 s PIN window.
+      - wait_until:
+          condition:
+            lambda: 'return id(powerni_pairing_client)->connected();'
+          timeout: 110s
+      - wait_until:
+          condition:
+            lambda: |-
+              if (!id(powerni_pairing_client)->connected()) return true;
+              int count = esp_ble_get_bond_device_num();
+              if (count <= 0) return false;
+              std::vector<esp_ble_bond_dev_t> bonds(count);
+              if (esp_ble_get_bond_device_list(&count, bonds.data()) != ESP_OK) return false;
+              for (int i = 0; i < count; i++) {
+                if (memcmp(bonds[i].bd_addr, id(powerni_pairing_client)->get_remote_bda(), 6) == 0) return true;
+              }
+              return false;
+          timeout: 40s
+      - delay: 1s
+      - if:
+          condition:
+            lambda: |-
+              int count = esp_ble_get_bond_device_num();
+              if (count <= 0) return false;
+              std::vector<esp_ble_bond_dev_t> bonds(count);
+              if (esp_ble_get_bond_device_list(&count, bonds.data()) != ESP_OK) return false;
+              for (int i = 0; i < count; i++) {
+                if (memcmp(bonds[i].bd_addr, id(powerni_pairing_client)->get_remote_bda(), 6) == 0) return true;
+              }
+              return false;
+          then:
+            - homeassistant.event:
+                event: esphome.powerni_pairing
+                data:
+                  stage: paired
+          else:
+            - homeassistant.event:
+                event: esphome.powerni_pairing
+                data:
+                  stage: failed
+      - lambda: |-
+          id(powerni_pairing_client)->set_auto_connect(false);
+          id(powerni_pairing_client)->set_enabled(false);
+      - delay: 3s
+      - lambda: 'App.safe_reboot();'
+
+api:
+  actions:
+    - action: powerni_pair
+      variables:
+        address: string
+        pin: string
+      then:
+        - if:
+            condition:
+              lambda: 'return !id(powerni_running);'
+            then:
+              - lambda: |-
+                  unsigned int b[6];
+                  if (sscanf(address.c_str(), "%x:%x:%x:%x:%x:%x", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) != 6) {
+                    ESP_LOGE("powerni_pairing", "Invalid meter address");
+                    return;
+                  }
+                  uint64_t target = 0;
+                  esp_bd_addr_t bda;
+                  for (int i = 0; i < 6; i++) {
+                    target = (target << 8) | (b[i] & 0xFF);
+                    bda[i] = b[i] & 0xFF;
+                  }
+                  id(powerni_pin) = strtoul(pin.c_str(), nullptr, 10);
+                  id(powerni_pairing_client)->set_address(target);
+                  // Drop any old key first, so a stale one is not mistaken for success.
+                  esp_ble_remove_bond_device(bda);
+                  id(powerni_pair_run)->execute();

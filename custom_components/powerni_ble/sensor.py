@@ -300,6 +300,21 @@ STATUS_SENSORS: tuple[PowerNIStatusSensorEntityDescription, ...] = (
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda c: c.rssi,
     ),
+    PowerNIStatusSensorEntityDescription(
+        key="active_proxy",
+        translation_key="active_proxy",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:access-point",
+        value_fn=lambda c: c.active_proxy,
+    ),
+    PowerNIStatusSensorEntityDescription(
+        key="fallback_proxies",
+        translation_key="fallback_proxies",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:access-point-network",
+        value_fn=lambda c: c.fallback_proxies,
+        attrs_fn=lambda c: {"proxies": c.proxy_details()},
+    ),
 )
 
 
@@ -310,6 +325,8 @@ class PowerNIStatusSensor(
 
     entity_description: PowerNIStatusSensorEntityDescription
     _attr_has_entity_name = True
+    # Signal readings change constantly, so keep them out of the database.
+    _unrecorded_attributes = frozenset({"proxies"})
 
     def __init__(
         self,
