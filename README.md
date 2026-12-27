@@ -208,6 +208,10 @@ Or install directly from the UI:
   <em>Home Assistant device page showing live readings, Unit rate, Refresh, Sync energy history, and adjustable Poll interval.</em>
 </p>
 
+### Experimental monthly archive (development branch)
+
+Enable the disabled-by-default **Monthly history (experimental)** sensor on the meter device page, then press **Refresh**. The sensor state is the number of distinct month labels collected; its `records` attribute contains the reported value and explicit unit (GBP for the keypad `#` marker, null when unmarked). It refreshes on the existing slow poll schedule. The year, currency-free units and completeness of the archive must be confirmed on real hardware before using these records in billing or Energy Dashboard statistics. They are not converted into kWh, assigned calendar years or backfilled into Recorder. The 14-day half-hourly survey is unchanged. Disable the experimental sensor to restore the original read sequence. A partial archive remains a partial snapshot (the sensor count is not a claim of 12 completed calendar months). In Developer Tools → States, inspect the `records` attribute after Refresh and compare each label and amount with the official app. Export the diagnostics or copy the attribute values for validation, not personal meter identifiers.
+
 ## Energy Dashboard
 
 The integration gives you two ways to add your meter to Home Assistant's **Energy** dashboard:

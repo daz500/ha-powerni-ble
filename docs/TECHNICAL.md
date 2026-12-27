@@ -16,6 +16,12 @@ Low-level Bluetooth protocol details, Home Assistant entity metadata, polling in
   - Reads up to 14 days of 13-block 30-minute counter data (`0xA0` / `0xF1`, `0.00625 kWh` per count).
   - Completed hourly totals are written to an isolated recorder external statistic (`powerni_ble:<mac>_energy_history`, `unit_of_measurement="kWh"`, `has_sum=True`) via `async_add_external_statistics`.
 
+## Experimental monthly archive
+
+The optional `SECTION_MONTHLY` reuses the existing read-only previous-usage command (`0xC2 0x32`) and keeps up to 12 distinct month labels. It accepts inline or split month/amount LCD frames, stops on wrap, timeout or a bounded 30-line scan and sends periodic keepalives. Explicit `#` values use the keypad's GBP convention; unmarked amounts carry no unit. Dates, totals and Energy Dashboard backfill are intentionally not inferred, because the observed labels have no year and the archive coverage and units require live validation. The optional sensor is disabled by default and participates in normal six-hour spend refresh scheduling when enabled.
+
+The detailed energy survey remains capped at 14 days. Its loop clamps the requested day count and also accepts an end marker from the meter; therefore the cap alone does not establish the physical meter's retention. To investigate deeper half-hour history, use a separate controlled hardware test that records the end marker and decoded dates, without importing unverified blocks into recorder statistics.
+
 ## ESPHome Bluetooth Proxy Pairing Internals
 
 Stock ESPHome `bluetooth_proxy` compiles with `io_capability: none`, so it cannot display a 6-digit passkey during initial SMP pairing. However, ESP-IDF persists BLE bonds in NVS flash (`CONFIG_BT_BLE_SMP_BOND_NVS_FLASH=y`) across OTA firmware updates:

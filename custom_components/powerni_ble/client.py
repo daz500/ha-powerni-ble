@@ -34,6 +34,7 @@ from .const import (
     SECTION_BALANCE,
     SECTION_EXPORT,
     SECTION_LIVE,
+    SECTION_MONTHLY,
     SECTION_RATE,
     SECTION_SPEND,
     SECTION_UNITS,
@@ -72,9 +73,12 @@ RE_EXPORT_OR_STEP = re.compile(
 )
 RE_UNIT_RATE_PENCE = re.compile(r"(?:^|\s)(\d+(?:\.\d+)?)\s*P(?:\s|$)")
 RE_PREV_LABEL = re.compile(r"PREV ([A-Z]+)")
-RE_MONTH_USAGE = re.compile(
-    r"(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\s*#?(\d+\.\d+)"
-)
+MONTH_LABELS = r"JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC"
+RE_MONTH_LABEL = re.compile(rf"^\s*({MONTH_LABELS})\s*$")
+RE_MONTH_USAGE = re.compile(rf"\b({MONTH_LABELS})\s*(-?)\s*(#?)\s*(\d+\.\d+)\s*$")
+RE_MONTH_AMOUNT = re.compile(r"^\s*(-?)\s*(#?)\s*(\d+\.\d+)\s*$")
+MONTHLY_MAX_KEY_PRESSES = 30
+MONTHLY_MAX_RECORDS = 12
 RE_USAGE_AMOUNT = re.compile(r"\s*(-)?#(\d+\.\d+)")
 
 COMMAND_PACING_DELAY = 0.25
@@ -121,6 +125,7 @@ class PowerNIMeterData:
     yesterday_cost: float | None = None
     last_7_days_cost: float | None = None
     last_month_cost: float | None = None
+    monthly_usage: dict[str, dict[str, float | str | None]] | None = None
 
     def has_any_value(self) -> bool:
         """Return True if at least one metric was parsed."""
@@ -138,6 +143,7 @@ class PowerNIMeterData:
                 self.yesterday_cost,
                 self.last_7_days_cost,
                 self.last_month_cost,
+                self.monthly_usage,
             )
         )
 
@@ -398,6 +404,7 @@ async def _wait_matching_line(
                 RE_PREV_LABEL.search(line)
                 or RE_USAGE_AMOUNT.search(line)
                 or RE_MONTH_USAGE.search(line)
+                or RE_MONTH_LABEL.search(line)
             )
             if not has_usage_data and (
                 RE_IGNORE_HEADER.search(line)
@@ -765,6 +772,7 @@ async def async_read_meter(
             or SECTION_EXPORT in sections
             or SECTION_RATE in sections
             or SECTION_SPEND in sections
+            or SECTION_MONTHLY in sections
         ):
             await _send(CMD_KEEPALIVE)
             if not await _wait_control_frame(
@@ -829,18 +837,33 @@ async def async_read_meter(
                     break
             _emit_progress(PowerNIMeterData(unit_rate=data.unit_rate))
 
-        # 5. Recent spend (yesterday / last 7 days / last month)
-        if SECTION_SPEND in sections:
+        # 5. Recent spend and optional month-labelled archive (same read-only key).
+        if SECTION_SPEND in sections or SECTION_MONTHLY in sections:
             await _display_reset()
             current_bucket: str | None = None
-            for _ in range(6):
+            capture_months = SECTION_MONTHLY in sections
+            monthly: dict[str, dict[str, float | str | None]] = {}
+            pending_month: str | None = None
+            archive_presses = 0
+            max_presses = MONTHLY_MAX_KEY_PRESSES if capture_months else 6
+            for _ in range(max_presses):
                 if (
-                    data.yesterday_cost is not None
+                    not capture_months
+                    and data.yesterday_cost is not None
                     and data.last_7_days_cost is not None
                     and data.last_month_cost is not None
                 ):
                     break
-                await _send(CMD_PREV_USAGE)
+                # Extended reads may receive the month and amount in one notification.
+                # Consume queued LCD lines before sending another key press.
+                if not capture_months or line_queue.empty():
+                    if capture_months and archive_presses and archive_presses % 8 == 0:
+                        await _send(CMD_KEEPALIVE)
+                        await _wait_control_frame(
+                            ctrl_queue, RSP_KEEPALIVE_ACK, KEEPALIVE_ACK_TIMEOUT, disconnected
+                        )
+                    await _send(CMD_PREV_USAGE)
+                    archive_presses += 1
                 try:
                     line, _ = await _wait_matching_line(
                         line_queue, None, LINE_TIMEOUT, disconnected=disconnected
@@ -852,10 +875,40 @@ async def async_read_meter(
                     )
                     break
 
-                if RE_MONTH_USAGE.search(line):
-                    break
+                month_match = RE_MONTH_USAGE.search(line)
+                month_label = RE_MONTH_LABEL.fullmatch(line)
+                amount_only = RE_MONTH_AMOUNT.fullmatch(line) if pending_month else None
+                if month_match or month_label or amount_only:
+                    if not capture_months:
+                        break
+                    if month_match:
+                        month, sign, marker, value = month_match.groups()
+                    elif amount_only and pending_month:
+                        month = pending_month
+                        sign, marker, value = amount_only.groups()
+                    elif month_label:
+                        pending_month = month_label.group(1)
+                        continue
+                    else:
+                        continue
+                    pending_month = None
+                    if month in monthly:
+                        break  # wrapped archive or repeated record
+                    monthly[month] = {
+                        "value": -float(value) if sign else float(value),
+                        "unit": "GBP" if marker == "#" else None,
+                    }
+                    if len(monthly) >= MONTHLY_MAX_RECORDS:
+                        break
+                    continue
 
+                # A different LCD screen invalidates an incomplete month/amount pair.
+                pending_month = None
                 prev_match = RE_PREV_LABEL.search(line)
+                if capture_months and monthly and prev_match is not None:
+                    break  # returned to recent-usage screens
+                if capture_months and SECTION_SPEND not in sections:
+                    continue
                 if prev_match is not None:
                     current_bucket = prev_match.group(1).lower()
 
@@ -871,6 +924,9 @@ async def async_read_meter(
                     elif current_bucket == "mnth":
                         data.last_month_cost = amount
                     current_bucket = None
+            if monthly:
+                data.monthly_usage = monthly
+                logger.info("Power NI monthly archive returned %d unique month labels", len(monthly))
 
         if not data.has_any_value():
             raise PowerNIProtocolError("No readings were received from the meter")

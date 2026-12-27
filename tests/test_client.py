@@ -63,6 +63,7 @@ from custom_components.powerni_ble.const import (  # noqa: E402
     SECTION_BALANCE,
     SECTION_EXPORT,
     SECTION_LIVE,
+    SECTION_MONTHLY,
     SECTION_RATE,
     SECTION_SPEND,
     SECTION_UNITS,
@@ -292,6 +293,85 @@ class TestAsyncReadMeter(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(data.unit_rate)
         self.assertEqual(data.last_month_cost, 89.10)
 
+    async def test_opt_in_monthly_archive(self) -> None:
+        months = ["DEC", "NOV", "OCT", "SEP", "AUG", "JUL", "JUN", "MAY", "APR", "MAR", "FEB", "JAN"]
+        script = {
+            CMD_ENTER_TRANSPARENT: [[RSP_TRANSPARENT_ACK]],
+            CMD_DISPLAY_RESET: [[encode_lcd("%%%%%%%%%")]],
+            CMD_KEEPALIVE: [[RSP_KEEPALIVE_ACK] for _ in range(4)],
+            CMD_PREV_USAGE: [
+                [encode_lcd("PREV DAY")],
+                [encode_lcd("#3.20")],
+                [encode_lcd("PREV WEEK")],
+                [encode_lcd("#21.45")],
+                [encode_lcd("PREV MNTH")],
+                [encode_lcd("#89.10")],
+                [encode_lcd_pair("DEC", "-#1.25")],
+                [encode_lcd("NOV 2.50")],
+                *[[encode_lcd(f"{month} #3.00")] for month in months[2:]],
+            ],
+            CMD_LEAVE_TRANSPARENT: [[RSP_DISCONNECT_ACK]],
+        }
+        client = FakeBleakClient(script)
+        with (
+            patch.object(client_mod, "COMMAND_PACING_DELAY", 0.0),
+            patch.object(client_mod, "DISCONNECT_ACK_TIMEOUT", 0.05),
+            patch.object(client_mod, "LINE_TIMEOUT", 0.05),
+        ):
+            data = await async_read_meter(
+                client, sections=frozenset({SECTION_SPEND, SECTION_MONTHLY})
+            )  # type: ignore[arg-type]
+        self.assertEqual(data.last_month_cost, 89.10)
+        self.assertIsNotNone(data.monthly_usage)
+        assert data.monthly_usage is not None
+        self.assertEqual(list(data.monthly_usage), months)
+        self.assertEqual(data.monthly_usage["DEC"], {"value": -1.25, "unit": "GBP"})
+        self.assertEqual(data.monthly_usage["NOV"], {"value": 2.50, "unit": None})
+        self.assertEqual(client.writes[-1][1], CMD_LEAVE_TRANSPARENT)
+
+    async def test_monthly_archive_stops_on_wrap(self) -> None:
+        script = {
+            CMD_ENTER_TRANSPARENT: [[RSP_TRANSPARENT_ACK]],
+            CMD_DISPLAY_RESET: [[encode_lcd("%%%%%%%%%")]],
+            CMD_KEEPALIVE: [[RSP_KEEPALIVE_ACK]],
+            CMD_PREV_USAGE: [
+                [encode_lcd("DEC #0.00")],
+                [encode_lcd("NOV #2.00")],
+                [encode_lcd("DEC #7.00")],
+                [encode_lcd("OCT #4.00")],
+            ],
+            CMD_LEAVE_TRANSPARENT: [[RSP_DISCONNECT_ACK]],
+        }
+        client = FakeBleakClient(script)
+        with (
+            patch.object(client_mod, "COMMAND_PACING_DELAY", 0.0),
+            patch.object(client_mod, "DISCONNECT_ACK_TIMEOUT", 0.05),
+        ):
+            data = await async_read_meter(client, sections=frozenset({SECTION_MONTHLY}))  # type: ignore[arg-type]
+        self.assertEqual(
+            data.monthly_usage,
+            {"DEC": {"value": 0.0, "unit": "GBP"}, "NOV": {"value": 2.0, "unit": "GBP"}},
+        )
+        self.assertIsNone(data.last_month_cost)
+        self.assertEqual(sum(write[1] == CMD_PREV_USAGE for write in client.writes), 3)
+
+    async def test_monthly_archive_keeps_partial_read(self) -> None:
+        script = {
+            CMD_ENTER_TRANSPARENT: [[RSP_TRANSPARENT_ACK]],
+            CMD_DISPLAY_RESET: [[encode_lcd("%%%%%%%%%")]],
+            CMD_KEEPALIVE: [[RSP_KEEPALIVE_ACK]],
+            CMD_PREV_USAGE: [[encode_lcd("JAN #1.50")], []],
+            CMD_LEAVE_TRANSPARENT: [[RSP_DISCONNECT_ACK]],
+        }
+        client = FakeBleakClient(script)
+        with (
+            patch.object(client_mod, "COMMAND_PACING_DELAY", 0.0),
+            patch.object(client_mod, "DISCONNECT_ACK_TIMEOUT", 0.05),
+            patch.object(client_mod, "LINE_TIMEOUT", 0.05),
+        ):
+            data = await async_read_meter(client, sections=frozenset({SECTION_MONTHLY}))  # type: ignore[arg-type]
+        self.assertEqual(data.monthly_usage, {"JAN": {"value": 1.50, "unit": "GBP"}})
+
     async def test_full_meter_poll(self) -> None:
         script = {
             CMD_ENTER_TRANSPARENT: [[RSP_TRANSPARENT_ACK]],
@@ -345,6 +425,7 @@ class TestAsyncReadMeter(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data.yesterday_cost, 3.20)
         self.assertEqual(data.last_7_days_cost, 21.45)
         self.assertEqual(data.last_month_cost, 89.10)
+        self.assertIsNone(data.monthly_usage)
         self.assertTrue(client.notify_started)
         self.assertTrue(client.notify_stopped)
         self.assertEqual(client.writes[-1][1], CMD_LEAVE_TRANSPARENT)
@@ -934,6 +1015,19 @@ class TestSectionsDue(unittest.TestCase):
         due = sections_due(self.NOW, last)
         self.assertIn(SECTION_RATE, due)
         self.assertIn(SECTION_SPEND, due)
+
+    def test_monthly_is_opt_in_and_respects_refresh_schedule(self) -> None:
+        self.assertNotIn(SECTION_MONTHLY, sections_due(self.NOW, {}))
+        enabled = frozenset({SECTION_MONTHLY})
+        self.assertEqual(sections_due(self.NOW, {}, enabled=enabled), enabled)
+        self.assertEqual(
+            sections_due(self.NOW, {SECTION_MONTHLY: self.NOW}, enabled=enabled),
+            frozenset(),
+        )
+        self.assertEqual(
+            sections_due(self.NOW, {SECTION_MONTHLY: self.NOW}, force_full=True, enabled=enabled),
+            enabled,
+        )
 
     def test_spend_due_after_midnight(self) -> None:
         now = datetime(2026, 11, 23, 0, 5, tzinfo=UTC)

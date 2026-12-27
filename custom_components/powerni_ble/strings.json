@@ -106,6 +106,9 @@
       "last_month_spend": {
         "name": "Last month spend"
       },
+      "monthly_usage": {
+        "name": "Monthly history (experimental)"
+      },
       "poll_status": {
         "name": "Poll status",
         "state": {

@@ -128,6 +128,8 @@ SECTION_UNITS = "units"  # cumulative import kWh
 SECTION_EXPORT = "export"  # cumulative export kWh (solar / microgeneration)
 SECTION_RATE = "rate"  # active unit rate (GBP/kWh)
 SECTION_SPEND = "spend"  # yesterday / last 7 days / last month
+SECTION_MONTHLY = "monthly"  # experimental month-labelled archive; opt-in
+# Default protocol sections; experimental monthly archive is explicitly enabled.
 ALL_SECTIONS = frozenset(
     {
         SECTION_BALANCE,
@@ -148,8 +150,9 @@ SECTION_ENTITY_KEYS: dict[str, tuple[str, ...]] = {
     SECTION_EXPORT: ("total_export_kwh",),
     SECTION_RATE: ("unit_rate",),
     SECTION_SPEND: ("yesterday_cost", "last_7_days_cost", "last_month_cost"),
+    SECTION_MONTHLY: ("monthly_usage",),
 }
-DISABLED_BY_DEFAULT_ENTITY_KEYS: frozenset[str] = frozenset({"total_export_kwh"})
+DISABLED_BY_DEFAULT_ENTITY_KEYS: frozenset[str] = frozenset({"total_export_kwh", "monthly_usage"})
 
 # Maximum age before a slow section is read again.
 SECTION_REFRESH_INTERVALS = {
@@ -157,6 +160,7 @@ SECTION_REFRESH_INTERVALS = {
     SECTION_EXPORT: timedelta(hours=1),
     SECTION_RATE: timedelta(hours=6),
     SECTION_SPEND: timedelta(hours=6),
+    SECTION_MONTHLY: timedelta(hours=6),
 }
 
 
@@ -173,7 +177,9 @@ def sections_due(
     changed since it was last read. When `enabled` is provided, sections
     outside it are omitted even on forced refreshes.
     """
-    allowed = ALL_SECTIONS if enabled is None else (enabled & ALL_SECTIONS)
+    allowed = (
+        ALL_SECTIONS if enabled is None else (enabled & (ALL_SECTIONS | {SECTION_MONTHLY}))
+    )
     if force_full:
         return allowed
     due = {SECTION_BALANCE, SECTION_LIVE} & allowed
@@ -184,7 +190,7 @@ def sections_due(
         if (
             last is None
             or now - last >= max_age
-            or (section in (SECTION_SPEND, SECTION_RATE) and now.date() != last.date())
+            or (section in (SECTION_SPEND, SECTION_RATE, SECTION_MONTHLY) and now.date() != last.date())
         ):
             due.add(section)
     return frozenset(due)

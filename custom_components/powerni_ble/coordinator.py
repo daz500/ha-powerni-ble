@@ -77,6 +77,7 @@ from .const import (
     RSSI_MIN_PUBLISH_INTERVAL_SECONDS,
     SECTION_ENTITY_KEYS,
     SECTION_EXPORT,
+    SECTION_MONTHLY,
     SECTION_RATE,
     SECTION_SPEND,
     SECTION_UNITS,
@@ -545,6 +546,8 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
             )
         ):
             self._section_last_read[SECTION_SPEND] = now
+        if data.monthly_usage is not None:
+            self._section_last_read[SECTION_MONTHLY] = now
 
     async def async_load_stored_state(self) -> None:
         """Restore persistent top-up and bonded-proxy state from storage."""

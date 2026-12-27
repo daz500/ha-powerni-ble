@@ -159,6 +159,14 @@ SENSORS: tuple[PowerNISensorEntityDescription, ...] = (
         icon="mdi:cash-clock",
         value_fn=lambda data: data.last_month_cost,
     ),
+    PowerNISensorEntityDescription(
+        key="monthly_usage",
+        translation_key="monthly_usage",
+        icon="mdi:calendar-month-outline",
+        entity_registry_enabled_default=False,
+        value_fn=lambda data: len(data.monthly_usage) if data.monthly_usage is not None else None,
+        attrs_fn=lambda data: {"records": data.monthly_usage} if data.monthly_usage is not None else None,
+    ),
 )
 
 
