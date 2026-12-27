@@ -7,7 +7,7 @@ import sys
 import time
 import types
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -71,6 +71,11 @@ from custom_components.powerni_ble.const import (  # noqa: E402
     clamp_scan_interval,
     retry_interval_minutes,
     sections_due,
+)
+from custom_components.powerni_ble.monthly import (  # noqa: E402
+    build_spend_history,
+    current_history,
+    spend_summary,
 )
 from custom_components.powerni_ble.survey import (  # noqa: E402
     aggregate_hourly,
@@ -328,6 +333,43 @@ class TestAsyncReadMeter(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data.monthly_usage["DEC"], {"value": -1.25, "unit": "GBP"})
         self.assertEqual(data.monthly_usage["NOV"], {"value": 2.50, "unit": None})
         self.assertEqual(client.writes[-1][1], CMD_LEAVE_TRANSPARENT)
+
+    async def test_monthly_only_uses_fresh_previous_month_screen(self) -> None:
+        months = ["OCT", "SEP", "AUG", "JUL", "JUN", "MAY", "APR", "MAR", "FEB", "JAN", "DEC", "NOV"]
+        script = {
+            CMD_ENTER_TRANSPARENT: [[RSP_TRANSPARENT_ACK]],
+            CMD_DISPLAY_RESET: [[encode_lcd("%%%%%%%%%")]],
+            CMD_KEEPALIVE: [[RSP_KEEPALIVE_ACK] for _ in range(4)],
+            CMD_PREV_USAGE: [
+                [encode_lcd("PREV DAY")], [encode_lcd("#1.00")],
+                [encode_lcd("PREV WEEK")], [encode_lcd("#3.00")],
+                [encode_lcd("PREV MNTH")], [encode_lcd("#12.00")],
+                *[[encode_lcd(f"{month} {11 - i:.2f}")] for i, month in enumerate(months)],
+            ],
+            CMD_LEAVE_TRANSPARENT: [[RSP_DISCONNECT_ACK]],
+        }
+        client = FakeBleakClient(script)
+        with (
+            patch.object(client_mod, "COMMAND_PACING_DELAY", 0.0),
+            patch.object(client_mod, "DISCONNECT_ACK_TIMEOUT", 0.05),
+            patch.object(client_mod, "LINE_TIMEOUT", 0.05),
+        ):
+            data = await async_read_meter(
+                client,  # type: ignore[arg-type]
+                sections=frozenset({SECTION_MONTHLY}),
+                monthly_as_of=date(2026, 12, 27),
+            )
+        self.assertIsNone(data.last_month_cost)  # disabled recent-spend section is untouched
+        assert data.monthly_usage is not None
+        self.assertEqual(len(data.monthly_usage), 12)
+        assert data.monthly_spend_history is not None
+        self.assertEqual(data.monthly_spend_history["2026-11"], 12.0)
+        self.assertEqual(data.monthly_spend_history["2025-12"], 1.0)
+        self.assertNotIn("2025-11", data.monthly_spend_history)
+        summary = spend_summary(data.monthly_spend_history)
+        assert summary is not None
+        self.assertEqual(summary["total"], 78.0)
+        self.assertEqual(summary["average"], 6.50)
 
     async def test_monthly_archive_stops_on_wrap(self) -> None:
         script = {
@@ -836,6 +878,38 @@ class TestAsyncReadMeter(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(unit_writes), 1)
         self.assertEqual(data.total_import_kwh, 12345)
         self.assertIsNone(data.total_export_kwh)
+
+
+class TestMonthlyNormalization(unittest.TestCase):
+    def test_year_rollover_and_partial_archive(self) -> None:
+        history = build_spend_history(
+            {"NOV": {"value": 10.0, "unit": None},
+             "OCT": {"value": -2.0, "unit": "GBP"}},
+            0.0, date(2027, 1, 1),
+        )
+        self.assertEqual(history, {"2026-10": -2.0, "2026-11": 10.0, "2026-12": 0.0})
+        self.assertIsNone(spend_summary(history))
+        self.assertTrue(current_history(history, date(2027, 1, 31)))
+        self.assertFalse(current_history(history, date(2027, 2, 1)))
+
+    def test_missing_anchor_does_not_date_old_records(self) -> None:
+        self.assertEqual(build_spend_history(
+            {"OCT": {"value": 1.0, "unit": "GBP"}}, None, date(2026, 12, 1)
+        ), {})
+
+    def test_unexpected_order_or_unit_stops_normalization(self) -> None:
+        for records in (
+            {"SEP": {"value": 4.0, "unit": "GBP"}},
+            {"OCT": {"value": 4.0, "unit": "kWh"}},
+        ):
+            with self.subTest(records=records):
+                result = build_spend_history(records, 7.0, date(2026, 12, 1))  # type: ignore[arg-type]
+                self.assertEqual(result, {"2026-11": 7.0})
+
+    def test_summary_does_not_accept_noncontiguous_history(self) -> None:
+        records = {f"2026-{month:02d}": 5.0 for month in range(1, 12)}
+        records["2025-01"] = 5.0
+        self.assertIsNone(spend_summary(records))
 
 
 class TestClampScanInterval(unittest.TestCase):
@@ -1433,3 +1507,4 @@ class TestAsyncReadSurvey(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

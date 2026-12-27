@@ -208,9 +208,19 @@ Or install directly from the UI:
   <em>Home Assistant device page showing live readings, Unit rate, Refresh, Sync energy history, and adjustable Poll interval.</em>
 </p>
 
-### Experimental monthly archive (development branch)
+### Historical monthly expenditure (development branch)
 
-Enable the disabled-by-default **Monthly history (experimental)** sensor on the meter device page, then press **Refresh**. The sensor state is the number of distinct month labels collected; its `records` attribute contains the reported value and explicit unit (GBP for the keypad `#` marker, null when unmarked). It refreshes on the existing slow poll schedule. The year, currency-free units and completeness of the archive must be confirmed on real hardware before using these records in billing or Energy Dashboard statistics. They are not converted into kWh, assigned calendar years or backfilled into Recorder. The 14-day half-hourly survey is unchanged. Disable the experimental sensor to restore the original read sequence. A partial archive remains a partial snapshot (the sensor count is not a claim of 12 completed calendar months). In Developer Tools → States, inspect the `records` attribute after Refresh and compare each label and amount with the official app. Export the diagnostics or copy the attribute values for validation, not personal meter identifiers.
+Enable **Monthly expenditure history** on the meter device page and press **Refresh**. The optional **Monthly history (experimental)** raw sensor preserves the original labels, values and explicit currency markers; its `dated_records_gbp` attribute provides the corrected view too. The corrected history uses the fresh `PREV MNTH` amount for the latest completed month and the preceding eleven sequential month labels, using Home Assistant's local date to resolve the calendar year. This sequence and GBP values were cross-checked with the official app on a real meter. The extra older record is excluded; unexpected sequences and unsupported units produce only a partial history, never fabricated values.
+
+| Optional sensor | State / attributes |
+| --- | --- |
+| Monthly expenditure history | Number of dated records; `records_gbp` maps ISO `YYYY-MM` strings to GBP amounts, `complete` indicates 12 contiguous records |
+| Rolling 12-month expenditure | GBP total for the 12 completed months |
+| Average monthly expenditure | GBP average for those months |
+| Highest monthly expenditure | Highest GBP amount; `highest_month` attribute identifies its month |
+| Lowest monthly expenditure | Lowest GBP amount; `lowest_month` attribute identifies its month |
+
+All monthly sensors are disabled by default; enabling any one opts into the monthly polling section. The four aggregate sensors are unknown for an incomplete snapshot and not cumulative Energy Dashboard counters. At a month boundary the previous snapshot becomes unavailable until a fresh archive is retrieved. No kWh conversion, historic Recorder backfill or changes to the existing 14-day half-hourly survey are made. Disable all optional monthly sensors to restore the original poll sequence.
 
 ## Energy Dashboard
 
@@ -416,3 +426,4 @@ The Freedom Unit only allows one Bluetooth connection at a time, so Home Assista
 
 - **Reporting issues:** Download a privacy-redacted diagnostics file via **Settings → Devices & services → Power NI Keypad+ → `⋮` → Download diagnostics** (meter serials, Bluetooth MAC addresses, unique IDs, and proxy addresses are automatically removed) and attach it to a [GitHub Issue](https://github.com/rorygallagher2024/ha-powerni-ble/issues).
 - **Technical reference:** Looking for GATT UUIDs, protocol frames, entity device/state classes, ESP-IDF NVS pairing internals, or local test commands? See [docs/TECHNICAL.md](docs/TECHNICAL.md).
+

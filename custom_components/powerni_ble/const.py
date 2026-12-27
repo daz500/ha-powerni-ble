@@ -150,9 +150,14 @@ SECTION_ENTITY_KEYS: dict[str, tuple[str, ...]] = {
     SECTION_EXPORT: ("total_export_kwh",),
     SECTION_RATE: ("unit_rate",),
     SECTION_SPEND: ("yesterday_cost", "last_7_days_cost", "last_month_cost"),
-    SECTION_MONTHLY: ("monthly_usage",),
+    SECTION_MONTHLY: (
+        "monthly_usage", "monthly_spend_history", "rolling_12_month_spend",
+        "average_monthly_spend", "highest_monthly_spend", "lowest_monthly_spend",
+    ),
 }
-DISABLED_BY_DEFAULT_ENTITY_KEYS: frozenset[str] = frozenset({"total_export_kwh", "monthly_usage"})
+DISABLED_BY_DEFAULT_ENTITY_KEYS: frozenset[str] = frozenset(
+    {"total_export_kwh", *SECTION_ENTITY_KEYS[SECTION_MONTHLY]}
+)
 
 # Maximum age before a slow section is read again.
 SECTION_REFRESH_INTERVALS = {
@@ -211,3 +216,4 @@ def clamp_scan_interval(value: float | int | str | None) -> int:
     except (TypeError, ValueError):
         minutes = DEFAULT_SCAN_INTERVAL_MINUTES
     return max(MIN_SCAN_INTERVAL_MINUTES, min(MAX_SCAN_INTERVAL_MINUTES, minutes))
+

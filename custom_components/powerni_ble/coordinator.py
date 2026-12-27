@@ -1215,6 +1215,7 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
                         disconnected=disconnected,
                         prefer_write_with_response=self._write_with_response,
                         on_write_mode=self._handle_write_mode,
+                        monthly_as_of=dt_util.now().date(),
                     )
             finally:
                 if client is not None and client.is_connected:
@@ -1394,3 +1395,4 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
                     await asyncio.sleep(SESSION_RETRY_DELAY_SECONDS)
 
             raise UpdateFailed(f"BLE read failed: {last_err}") from last_err
+

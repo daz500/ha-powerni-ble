@@ -44,6 +44,11 @@ EXPECTED_ENTITIES: dict[str, tuple[str, EntityCategory | None]] = {
     f"{TEST_ADDRESS}_last_7_days_cost": ("B1234567 Last 7 days spend", None),
     f"{TEST_ADDRESS}_last_month_cost": ("B1234567 Last month spend", None),
     f"{TEST_ADDRESS}_monthly_usage": ("B1234567 Monthly history (experimental)", None),
+    f"{TEST_ADDRESS}_monthly_spend_history": ("B1234567 Monthly expenditure history", None),
+    f"{TEST_ADDRESS}_rolling_12_month_spend": ("B1234567 Rolling 12-month expenditure", None),
+    f"{TEST_ADDRESS}_average_monthly_spend": ("B1234567 Average monthly expenditure", None),
+    f"{TEST_ADDRESS}_highest_monthly_spend": ("B1234567 Highest monthly expenditure", None),
+    f"{TEST_ADDRESS}_lowest_monthly_spend": ("B1234567 Lowest monthly expenditure", None),
     f"{TEST_ADDRESS}_poll_status": ("B1234567 Poll status", EntityCategory.DIAGNOSTIC),
     f"{TEST_ADDRESS}_last_successful_read": (
         "B1234567 Last successful read",
@@ -76,7 +81,7 @@ EXPECTED_ENTITIES: dict[str, tuple[str, EntityCategory | None]] = {
 async def test_setup_entities_actions_and_unload(
     hass: HomeAssistant, enable_bluetooth: None
 ) -> None:
-    """Full entry setup registers 22 translated entities (export and monthly history disabled by default) and supports controls + unload."""
+    """Full entry setup registers 27 translated entities and supports controls + unload."""
     sample = make_sample_meter_data()
     fake_client = MagicMock(is_connected=True, disconnect=AsyncMock())
     scanner = make_scanner_device(rssi=-73)
@@ -101,7 +106,7 @@ async def test_setup_entities_actions_and_unload(
 
     entity_reg = er.async_get(hass)
     entries = er.async_entries_for_config_entry(entity_reg, entry.entry_id)
-    assert len(entries) == 22
+    assert len(entries) == 27
 
     by_unique_id = {ent.unique_id: ent for ent in entries}
     assert set(by_unique_id) == set(EXPECTED_ENTITIES)
@@ -110,7 +115,10 @@ async def test_setup_entities_actions_and_unload(
         reg_entry = by_unique_id[uid]
         assert reg_entry.entity_category is expected_cat
         state = hass.states.get(reg_entry.entity_id)
-        if uid in (export_uid, f"{TEST_ADDRESS}_monthly_usage"):
+        if uid in (export_uid, *(f"{TEST_ADDRESS}_{key}" for key in (
+            "monthly_usage", "monthly_spend_history", "rolling_12_month_spend",
+            "average_monthly_spend", "highest_monthly_spend", "lowest_monthly_spend",
+        ))):
             assert reg_entry.disabled_by is er.RegistryEntryDisabler.INTEGRATION
             assert state is None
         else:
@@ -302,3 +310,4 @@ async def test_diagnostics_redacts_sensitive_fields(
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is not None
     assert await hass.config_entries.async_remove(entry.entry_id)
     assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+

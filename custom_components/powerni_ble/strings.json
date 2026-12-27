@@ -109,6 +109,21 @@
       "monthly_usage": {
         "name": "Monthly history (experimental)"
       },
+      "monthly_spend_history": {
+        "name": "Monthly expenditure history"
+      },
+      "rolling_12_month_spend": {
+        "name": "Rolling 12-month expenditure"
+      },
+      "average_monthly_spend": {
+        "name": "Average monthly expenditure"
+      },
+      "highest_monthly_spend": {
+        "name": "Highest monthly expenditure"
+      },
+      "lowest_monthly_spend": {
+        "name": "Lowest monthly expenditure"
+      },
       "poll_status": {
         "name": "Poll status",
         "state": {
@@ -173,3 +188,4 @@
     }
   }
 }
+

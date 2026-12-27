@@ -25,6 +25,7 @@ from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceIn
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from . import PowerNIConfigEntry
 from .client import PowerNIMeterData
@@ -39,6 +40,7 @@ from .const import (
     POLL_STATUS_WAITING,
 )
 from .coordinator import PowerNIDataUpdateCoordinator
+from .monthly import current_history, spend_summary
 
 POLL_STATUS_ICONS: dict[str, str] = {
     POLL_STATUS_IDLE: "mdi:check-circle-outline",
@@ -56,6 +58,27 @@ class PowerNISensorEntityDescription(SensorEntityDescription):
 
     value_fn: Callable[[PowerNIMeterData], StateType]
     attrs_fn: Callable[[PowerNIMeterData], dict[str, Any] | None] | None = None
+    freshness_key: str | None = None
+
+
+def _monthly_stat(key: str, summary_key: str, icon: str) -> PowerNISensorEntityDescription:
+    """Expose a rolling statistic without treating it as a cumulative counter."""
+    def value(data: PowerNIMeterData) -> StateType:
+        summary = spend_summary(data.monthly_spend_history)
+        return summary.get(summary_key) if summary is not None else None
+
+    return PowerNISensorEntityDescription(
+        key=key,
+        translation_key=key,
+        device_class=SensorDeviceClass.MONETARY,
+        native_unit_of_measurement="GBP",
+        suggested_display_precision=2,
+        icon=icon,
+        entity_registry_enabled_default=False,
+        freshness_key="monthly_spend_history",
+        value_fn=value,
+        attrs_fn=lambda data: spend_summary(data.monthly_spend_history),
+    )
 
 
 SENSORS: tuple[PowerNISensorEntityDescription, ...] = (
@@ -165,8 +188,27 @@ SENSORS: tuple[PowerNISensorEntityDescription, ...] = (
         icon="mdi:calendar-month-outline",
         entity_registry_enabled_default=False,
         value_fn=lambda data: len(data.monthly_usage) if data.monthly_usage is not None else None,
-        attrs_fn=lambda data: {"records": data.monthly_usage} if data.monthly_usage is not None else None,
+        attrs_fn=lambda data: {
+            "records": data.monthly_usage,
+            "dated_records_gbp": data.monthly_spend_history,
+        } if data.monthly_usage is not None else None,
     ),
+    PowerNISensorEntityDescription(
+        key="monthly_spend_history",
+        translation_key="monthly_spend_history",
+        icon="mdi:calendar-month-outline",
+        entity_registry_enabled_default=False,
+        freshness_key="monthly_spend_history",
+        value_fn=lambda data: len(data.monthly_spend_history) if data.monthly_spend_history is not None else None,
+        attrs_fn=lambda data: {
+            "records_gbp": data.monthly_spend_history,
+            "complete": spend_summary(data.monthly_spend_history) is not None,
+        } if data.monthly_spend_history is not None else None,
+    ),
+    _monthly_stat("rolling_12_month_spend", "total", "mdi:cash-multiple"),
+    _monthly_stat("average_monthly_spend", "average", "mdi:chart-line"),
+    _monthly_stat("highest_monthly_spend", "highest", "mdi:cash-plus"),
+    _monthly_stat("lowest_monthly_spend", "lowest", "mdi:cash-minus"),
 )
 
 
@@ -222,9 +264,13 @@ class PowerNISensorEntity(
     @property
     def available(self) -> bool:
         """Return True while the reading is recent enough to trust."""
-        return self.coordinator.data is not None and not self.coordinator.is_field_stale(
-            self.entity_description.key
-        )
+        data = self.coordinator.data
+        key = self.entity_description.freshness_key or self.entity_description.key
+        if data is None or self.coordinator.is_field_stale(key):
+            return False
+        if key == "monthly_spend_history":
+            return current_history(data.monthly_spend_history, dt_util.now().date())
+        return True
 
     @property
     def native_value(self) -> StateType:
@@ -237,7 +283,8 @@ class PowerNISensorEntity(
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Return when the value was read, plus any description attributes."""
         attrs: dict[str, Any] = {}
-        last_read = self.coordinator.field_read_at.get(self.entity_description.key)
+        key = self.entity_description.freshness_key or self.entity_description.key
+        last_read = self.coordinator.field_read_at.get(key)
         if last_read is not None:
             attrs["last_read"] = last_read.isoformat()
         if self.coordinator.data is not None and self.entity_description.attrs_fn:
@@ -369,3 +416,4 @@ class PowerNIStatusSensor(
         if self.entity_description.attrs_fn is None:
             return None
         return self.entity_description.attrs_fn(self.coordinator)
+

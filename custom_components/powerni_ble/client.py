@@ -9,6 +9,7 @@ import re
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
 from .const import (
@@ -44,6 +45,7 @@ from .const import (
     SURVEY_MAX_DAYS,
     WRITE_UUID,
 )
+from .monthly import build_spend_history
 
 if TYPE_CHECKING:
     from bleak import BleakClient
@@ -126,6 +128,7 @@ class PowerNIMeterData:
     last_7_days_cost: float | None = None
     last_month_cost: float | None = None
     monthly_usage: dict[str, dict[str, float | str | None]] | None = None
+    monthly_spend_history: dict[str, float] | None = None
 
     def has_any_value(self) -> bool:
         """Return True if at least one metric was parsed."""
@@ -144,6 +147,7 @@ class PowerNIMeterData:
                 self.last_7_days_cost,
                 self.last_month_cost,
                 self.monthly_usage,
+                self.monthly_spend_history or None,
             )
         )
 
@@ -608,6 +612,7 @@ async def async_read_meter(
     on_progress: Callable[[PowerNIMeterData], None] | None = None,
     prefer_write_with_response: bool = False,
     on_write_mode: Callable[[bool], None] | None = None,
+    monthly_as_of: date | None = None,
 ) -> PowerNIMeterData:
     """Run one transparent-mode telemetry poll against a connected Freedom Unit.
 
@@ -843,6 +848,7 @@ async def async_read_meter(
             current_bucket: str | None = None
             capture_months = SECTION_MONTHLY in sections
             monthly: dict[str, dict[str, float | str | None]] = {}
+            monthly_previous: float | None = None
             pending_month: str | None = None
             archive_presses = 0
             max_presses = MONTHLY_MAX_KEY_PRESSES if capture_months else 6
@@ -907,8 +913,6 @@ async def async_read_meter(
                 prev_match = RE_PREV_LABEL.search(line)
                 if capture_months and monthly and prev_match is not None:
                     break  # returned to recent-usage screens
-                if capture_months and SECTION_SPEND not in sections:
-                    continue
                 if prev_match is not None:
                     current_bucket = prev_match.group(1).lower()
 
@@ -917,16 +921,22 @@ async def async_read_meter(
                     amount = float(amt_match.group(2))
                     if amt_match.group(1):
                         amount = -amount
-                    if current_bucket == "day":
+                    if current_bucket == "day" and SECTION_SPEND in sections:
                         data.yesterday_cost = amount
-                    elif current_bucket == "week":
+                    elif current_bucket == "week" and SECTION_SPEND in sections:
                         data.last_7_days_cost = amount
                     elif current_bucket == "mnth":
-                        data.last_month_cost = amount
+                        monthly_previous = amount
+                        if SECTION_SPEND in sections:
+                            data.last_month_cost = amount
                     current_bucket = None
             if monthly:
                 data.monthly_usage = monthly
                 logger.info("Power NI monthly archive returned %d unique month labels", len(monthly))
+            if capture_months:
+                data.monthly_spend_history = build_spend_history(
+                    monthly, monthly_previous, monthly_as_of or date.today()
+                )
 
         if not data.has_any_value():
             raise PowerNIProtocolError("No readings were received from the meter")
@@ -1124,3 +1134,4 @@ async def async_read_survey(
             disconnected,
             write_with_response=write_with_response,
         )
+

@@ -16,11 +16,13 @@ Low-level Bluetooth protocol details, Home Assistant entity metadata, polling in
   - Reads up to 14 days of 13-block 30-minute counter data (`0xA0` / `0xF1`, `0.00625 kWh` per count).
   - Completed hourly totals are written to an isolated recorder external statistic (`powerni_ble:<mac>_energy_history`, `unit_of_measurement="kWh"`, `has_sum=True`) via `async_add_external_statistics`.
 
-## Experimental monthly archive
+## Monthly expenditure archive
 
-The optional `SECTION_MONTHLY` reuses the existing read-only previous-usage command (`0xC2 0x32`) and keeps up to 12 distinct month labels. It accepts inline or split month/amount LCD frames, stops on wrap, timeout or a bounded 30-line scan and sends periodic keepalives. Explicit `#` values use the keypad's GBP convention; unmarked amounts carry no unit. Dates, totals and Energy Dashboard backfill are intentionally not inferred, because the observed labels have no year and the archive coverage and units require live validation. The optional sensor is disabled by default and participates in normal six-hour spend refresh scheduling when enabled.
+The optional `SECTION_MONTHLY` reuses the read-only previous-usage command (`0xC2 0x32`), scans up to 30 LCD lines, stops on wrap or timeout and sends periodic keepalives. The raw archive retains up to 12 unique month labels and explicit currency markers. Live comparison with the official app showed that `PREV MNTH` supplies the latest completed calendar month's GBP amount and the subsequent archive starts two months before the current month. The dated view therefore accepts the fresh same-session `PREV MNTH` amount plus the first eleven older sequential labels, assigning calendar years using Home Assistant local time and retaining the extra older record only in raw diagnostics.
 
-The detailed energy survey remains capped at 14 days. Its loop clamps the requested day count and also accepts an end marker from the meter; therefore the cap alone does not establish the physical meter's retention. To investigate deeper half-hour history, use a separate controlled hardware test that records the end marker and decoded dates, without importing unverified blocks into recorder statistics.
+Unmarked amounts in this validated sequence are interpreted as GBP; records with unsupported units, missing anchors or unexpected month order are not guessed. Aggregates require all 12 contiguous completed months and old windows become unavailable at rollover. Monthly history is not kWh consumption and does not backfill Energy Dashboard statistics.
+
+The detailed energy survey remains capped at 14 days. The code's request cap does not establish physical retention; deeper history requires a separate controlled hardware test of the decoded dates and end marker before importing additional data.
 
 ## ESPHome Bluetooth Proxy Pairing Internals
 
@@ -82,3 +84,4 @@ mypy custom_components/powerni_ble
 python -m py_compile custom_components/powerni_ble/*.py tests/*.py
 pytest -v
 ```
+
