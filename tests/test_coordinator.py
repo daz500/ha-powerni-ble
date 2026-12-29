@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 from bleak.exc import BleakCharacteristicNotFoundError, BleakError
@@ -35,6 +36,7 @@ from custom_components.powerni_ble.const import (
     SECTION_BALANCE,
     SECTION_EXPORT,
     SECTION_LIVE,
+    SECTION_MONTHLY,
     SECTION_RATE,
     SECTION_SPEND,
     SECTION_UNITS,
@@ -205,6 +207,34 @@ async def test_backoff_and_in_poll_retry_and_cache_clear(hass: HomeAssistant) ->
     assert coord._consecutive_failures == 0
     assert coord.poll_status == POLL_STATUS_IDLE
     assert coord.update_interval == timedelta(minutes=15)
+
+
+async def test_monthly_poll_uses_home_assistant_local_date(
+    hass: HomeAssistant,
+) -> None:
+    """Use HA's date even when UTC is still in the previous month."""
+    coord = _make_coordinator(hass)
+    client = _mock_client()
+    expected = make_sample_meter_data()
+    local_now = datetime(2027, 1, 1, 0, 15, tzinfo=ZoneInfo("Europe/Paris"))
+    sections = frozenset({SECTION_MONTHLY})
+
+    with (
+        patch.object(coord, "_get_ble_device", return_value=make_ble_device()),
+        patch.object(coord_mod, "visible_scanners", return_value={}),
+        patch.object(coord_mod, "establish_connection", AsyncMock(return_value=client)),
+        patch.object(
+            coord_mod, "async_read_meter", autospec=True, return_value=expected
+        ) as mock_read_meter,
+        patch.object(dt_util, "now", return_value=local_now),
+    ):
+        result = await coord._async_poll(sections)
+
+    assert result == expected
+    assert mock_read_meter.await_args is not None
+    assert mock_read_meter.await_args.args[2] == sections
+    assert mock_read_meter.await_args.kwargs["monthly_as_of"] == local_now.date()
+    client.disconnect.assert_awaited_once()
 
 
 async def test_top_up_detection_event_and_store_persistence(
@@ -432,11 +462,13 @@ async def test_sync_energy_history_full_incremental_and_no_recorder(
         # 1. Initial sync (no prior statistics) -> requests SURVEY_MAX_DAYS.
         with (
             patch.object(coord, "_get_ble_device", return_value=ble_device),
+            patch.object(coord_mod, "visible_scanners", return_value={}),
             patch.object(coord_mod, "establish_connection", AsyncMock(return_value=client)),
             patch.object(
                 coord_mod,
                 "async_read_survey",
-                AsyncMock(return_value=blocks_initial),
+                autospec=True,
+                return_value=blocks_initial,
             ) as mock_read_survey,
             patch.object(coord_mod, "get_instance", return_value=fake_recorder),
             patch.object(coord_mod, "get_last_statistics", return_value={}),
@@ -468,11 +500,13 @@ async def test_sync_energy_history_full_incremental_and_no_recorder(
 
         with (
             patch.object(coord, "_get_ble_device", return_value=ble_device),
+            patch.object(coord_mod, "visible_scanners", return_value={}),
             patch.object(coord_mod, "establish_connection", AsyncMock(return_value=client)),
             patch.object(
                 coord_mod,
                 "async_read_survey",
-                AsyncMock(return_value=blocks_inc),
+                autospec=True,
+                return_value=blocks_inc,
             ) as mock_read_inc,
             patch.object(coord_mod, "get_instance", return_value=fake_recorder),
             patch.object(

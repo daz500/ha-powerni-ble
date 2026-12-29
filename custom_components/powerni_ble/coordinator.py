@@ -1273,7 +1273,6 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
                         disconnected=disconnected,
                         prefer_write_with_response=self._write_with_response,
                         on_write_mode=self._handle_write_mode,
-                        monthly_as_of=dt_util.now().date(),
                     )
             finally:
                 if client is not None and client.is_connected:
@@ -1379,6 +1378,7 @@ class PowerNIDataUpdateCoordinator(DataUpdateCoordinator[PowerNIMeterData]):
                         on_progress=self._handle_partial_progress,
                         prefer_write_with_response=self._write_with_response,
                         on_write_mode=self._handle_write_mode,
+                        monthly_as_of=dt_util.now().date(),
                     )
                     self._clear_pairing_issue()
                     self._record_working_source(used_source)
